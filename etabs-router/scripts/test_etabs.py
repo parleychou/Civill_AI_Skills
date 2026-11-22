@@ -83,7 +83,7 @@ ret = SapModel.PointObj.SetLoadForce(PointName1, '2', PointLoadValue)
 ret = SapModel.FrameObj.SetLoadDistributed(Beam_FrameName1, '1', 1, 10, 0, 1, 1800, 1800)
 
 #save model
-ModelPath = r"C:\Users\d\Desktop\新建文件夹 (2)\test.edb"
+ModelPath = os.path.abspath("test.edb")
 ret = SapModel.File.Save(ModelPath)
 
 #run model (this will create the analysis model)

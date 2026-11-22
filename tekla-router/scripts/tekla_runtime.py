@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Tekla pythonnet runtime used inside a CADAgent per-thread exec worker."""
+"""Tekla pythonnet runtime used for Tekla Structures Open API."""
 
 from __future__ import annotations
 

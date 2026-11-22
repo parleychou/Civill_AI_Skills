@@ -25,7 +25,7 @@ license: Apache-2.0
 
 ```python
 import os
-# 导入自动化控制接口
+from sketchup_bridge import get_sketchup
 
 su = get_sketchup(os.path.join(WORKSPACE_DIR, "办公楼方案体块.skp"))
 print(su)   # <SketchUp 26.0.429 pid=… 文件=…>，26 即 SketchUp 2026
@@ -239,4 +239,4 @@ xs.product(ys).each { |x, y| ... }
 | `su.wait(job_id)` | 接着等之前超时的任务 |
 | `su.document` | 当前文档：标题、路径、是否已修改、显示单位 |
 | `su.dialog_titles()` | SketchUp 主窗口以外打开着的窗口标题，通常是对话框 |
-| `list_sketchup_instances()` | 所有运行中的 SketchUp 及连接状态（从 `CADAgent.software_link_kit.sketchup` 导入） |
+| `list_sketchup_instances()` | 所有运行中的 SketchUp 及连接状态 |

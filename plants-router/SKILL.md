@@ -36,8 +36,8 @@ print(result)
 # 导入自动化控制接口
 
 result = connect_to_plants(
-    exe_path=r"F:\software\GYP\BIMBase.exe",
-    project_path=r"F:\software\GYP\test.p3d",
+    exe_path=r"C:\Program Files\PlantS\PlantS.exe",
+    project_path=r"C:\Projects\sample.p3d",
 )
 print(result)
 ```
@@ -176,8 +176,8 @@ exec(compile(script_path.read_text(encoding="utf-8"), str(script_path), "exec"),
 如果用户显式指定 PlantS 主程序或工程文件，可在执行脚本前设置：
 
 ```python
-INDUSTRY_CORRIDOR_EXE_PATH = r"F:\software\GYP\BIMBase.exe"
-INDUSTRY_CORRIDOR_PROJECT_PATH = r"F:\software\GYP\test.p3d"
+INDUSTRY_CORRIDOR_EXE_PATH = r"C:\Program Files\PlantS\PlantS.exe"
+INDUSTRY_CORRIDOR_PROJECT_PATH = r"C:\Projects\sample.p3d"
 ```
 
 不要长期记录用户指定的 `project_path`。脚本内部会调用 `connect_to_plants()`，自动复用已连接 PlantS，或按配置/注册表发现 PlantS 并打开工程。

@@ -2,7 +2,7 @@
 """
 PlantS corridor truss generator.
 
-Run this script inside cadagent's python_executor after PlantS is running.
+Run this script inside the Python environment after PlantS is running.
 It creates a sloped rectangular corridor made from four planar trusses:
 - two side trusses
 - top-plane X bracing
