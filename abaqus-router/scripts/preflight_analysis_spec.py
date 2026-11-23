@@ -11,28 +11,28 @@ from normalize_analysis_spec import normalize_analysis_spec
 _RIGID_KINDS = {"analyticalrigid", "discreterigid", "rigid", "rigidbody"}
 _THERMAL_KIND_WORDS = ("temperature", "heat", "film", "radiation", "thermal")
 _PROPERTY_ALIASES = {
-    "density": {"density", "rho", "密度"},
-    "elasticity": {"elastic", "elasticity", "youngsmodulus", "弹性", "弹性模量"},
-    "conductivity": {"conductivity", "thermalconductivity", "导热系数"},
-    "specific_heat": {"specificheat", "heatcapacity", "比热", "比热容"},
-    "expansion": {"expansion", "thermalexpansion", "cte", "热膨胀", "热膨胀系数"},
-    "plasticity": {"plastic", "plasticity", "plastictable", "塑性"},
+    "density": {"density", "rho"},
+    "elasticity": {"elastic", "elasticity", "youngsmodulus"},
+    "conductivity": {"conductivity", "thermalconductivity"},
+    "specific_heat": {"specificheat", "heatcapacity"},
+    "expansion": {"expansion", "thermalexpansion", "cte"},
+    "plasticity": {"plastic", "plasticity", "plastictable"},
 }
 
 
 def _token(value: Any) -> str:
-    """将任意值规范为仅含数字、英文和中文的比较词元。"""
-    return re.sub(r"[^0-9a-z\u4e00-\u9fff]+", "", str(value or "").casefold())
+    """Normalize arbitrary identifiers into lowercase alphanumeric tokens."""
+    return re.sub(r"[^0-9a-z]+", "", str(value or "").casefold())
 
 
 def _matches_token_alias(value: Any, aliases: set[str]) -> bool:
-    """使用规范化别名匹配值，同时兼容带限定词的名称。"""
+    """Match a value against normalized aliases including qualified names."""
     token = _token(value)
     return bool(token) and any(alias == token or alias in token for alias in aliases)
 
 
 def _walk_keys(value: Any) -> Iterable[str]:
-    """递归遍历字典或列表中的所有键，并产出规范化词元。"""
+    """Recursively yield normalized tokens for keys inside nested dicts/lists."""
     if isinstance(value, dict):
         for key, child in value.items():
             yield _token(key)
@@ -43,7 +43,7 @@ def _walk_keys(value: Any) -> Iterable[str]:
 
 
 def _find_value(value: Any, aliases: set[str]) -> Any:
-    """递归查找第一个键名命中别名集合的值。"""
+    """Recursively find the first value whose key matches an alias set."""
     if isinstance(value, dict):
         for key, child in value.items():
             if _token(key) in aliases:
@@ -60,7 +60,7 @@ def _find_value(value: Any, aliases: set[str]) -> Any:
 
 
 def _has_material_property(materials: list[dict[str, Any]], property_name: str) -> bool:
-    """判断材料列表是否显式声明指定工程属性。"""
+    """Return True when any declared material specifies the given property."""
     aliases = _PROPERTY_ALIASES[property_name]
     for material in materials:
         if _token(material.get("kind")) in aliases:
@@ -71,13 +71,13 @@ def _has_material_property(materials: list[dict[str, Any]], property_name: str) 
 
 
 def _parameter(step: dict[str, Any], name: str) -> Any:
-    """从分析步的嵌套参数中查找指定参数值。"""
+    """Look up a named parameter within a step parameter dictionary."""
     aliases = {_token(name)}
     return _find_value(step.get("parameters", {}), aliases)
 
 
 def _region_names(values: Any) -> set[str]:
-    """从字符串或区域对象列表中提取规范区域名称集合。"""
+    """Extract normalized region names from a list of strings or region objects."""
     names: set[str] = set()
     if not isinstance(values, list):
         return names
@@ -92,14 +92,14 @@ def _region_names(values: Any) -> set[str]:
 
 
 def _is_true(value: Any) -> bool:
-    """判断值是否表示显式启用状态。"""
+    """Return True when a parameter explicitly denotes enabled."""
     if value is True:
         return True
     return _token(value) in {"true", "on", "yes", "1", "enabled"}
 
 
 def _is_false(value: Any) -> bool:
-    """判断值是否表示显式禁用状态。"""
+    """Return True when a parameter explicitly denotes disabled."""
     if value is False:
         return True
     return _token(value) in {"false", "off", "no", "0", "disabled"}
@@ -107,7 +107,7 @@ def _is_false(value: Any) -> bool:
 
 class SemanticChecker:
     def __init__(self, analysis_spec: dict[str, Any]):
-        """保存规范化分析规格，并初始化语义检查结果列表。"""
+        """Store normalized analysis_spec and initialize check accumulator."""
         self.spec = analysis_spec
         self.checks: list[dict[str, Any]] = []
 
@@ -118,7 +118,7 @@ class SemanticChecker:
         message: str,
         *evidence: Any,
     ) -> None:
-        """向报告追加一条检查状态、说明和非空证据。"""
+        """Append a check record with status, message, and evidence."""
         self.checks.append(
             {
                 "id": check_id,
@@ -130,12 +130,12 @@ class SemanticChecker:
 
     @property
     def materials(self) -> list[dict[str, Any]]:
-        """返回规格中声明的材料列表。"""
+        """Return materials declared in analysis_spec."""
         return self.spec.get("materials", [])
 
     @property
     def deformable_ids(self) -> set[str]:
-        """返回全部非刚体几何对象的标识集合。"""
+        """Return IDs of all deformable (non-rigid) geometry items."""
         return {
             item["id"]
             for item in self.spec.get("geometry", [])
@@ -144,7 +144,7 @@ class SemanticChecker:
 
     @property
     def output_variables(self) -> set[str]:
-        """返回统一转为大写的 Field/History 输出变量集合。"""
+        """Return uppercased set of all requested Field/History output variables."""
         return {
             str(variable).upper()
             for output in self.spec.get("outputs", [])
@@ -152,7 +152,7 @@ class SemanticChecker:
         }
 
     def find_step(self, accepted_kinds: set[str]) -> dict[str, Any] | None:
-        """查找第一个类型属于允许集合的分析步。"""
+        """Find the first analysis step matching an accepted procedure kind."""
         return next(
             (
                 step
@@ -165,7 +165,7 @@ class SemanticChecker:
     def check_step(
         self, check_id: str, accepted_kinds: set[str], expected: str
     ) -> dict[str, Any] | None:
-        """校验分析步类型，记录结果并返回命中的分析步。"""
+        """Validate step kind against expected procedure and record diagnostic."""
         step = self.find_step(accepted_kinds)
         if step:
             self.add(
@@ -181,7 +181,7 @@ class SemanticChecker:
         return step
 
     def check_cross_references(self) -> None:
-        """校验网格、分析步和区域名称之间的交叉引用。"""
+        """Validate cross-references across mesh, steps, and named regions."""
         geometry_ids = {item["id"] for item in self.spec.get("geometry", [])}
         step_ids = {item["id"] for item in self.spec.get("steps", [])} | {"Initial"}
         known_regions = {
@@ -246,7 +246,7 @@ class SemanticChecker:
             )
 
     def check_material_assignment(self) -> None:
-        """确认所有可变形几何都有材料及截面/几何指派意图。"""
+        """Ensure deformable geometry records material and section assignment intent."""
         if not self.deformable_ids:
             self.add(
                 "materials.deformable_assignment",
@@ -273,7 +273,7 @@ class SemanticChecker:
     def check_mesh(
         self, expected_library: str, *, thermal: bool = False, coupled: bool = False
     ) -> None:
-        """检查网格覆盖、求解器库以及热或耦合单元族。"""
+        """Validate mesh coverage, element library, and thermal/coupled element families."""
         relevant = [
             item
             for item in self.spec.get("mesh", [])
@@ -319,7 +319,7 @@ class SemanticChecker:
             )
 
     def require_properties(self, names: list[str], check_id: str) -> None:
-        """检查当前分析类型要求的材料属性是否全部显式声明。"""
+        """Verify required material properties are explicitly present for the profile."""
         missing = [name for name in names if not _has_material_property(self.materials, name)]
         self.add(
             check_id,
@@ -329,7 +329,7 @@ class SemanticChecker:
         )
 
     def check_gravity_density(self) -> None:
-        """存在重力或体加速度时，检查材料密度是否已声明。"""
+        """Verify material density is declared when gravity/body loads are present."""
         gravity = [
             item["id"]
             for item in self.spec.get("loads", [])
@@ -344,7 +344,7 @@ class SemanticChecker:
             )
 
     def check_plastic_table(self) -> None:
-        """检查 Abaqus 金属塑性表首行是否从零塑性应变开始。"""
+        """Verify metal-plasticity tables start at zero equivalent plastic strain."""
         for material in self.materials:
             if not (
                 _token(material.get("kind")) in _PROPERTY_ALIASES["plasticity"]
@@ -381,11 +381,11 @@ class SemanticChecker:
                 )
 
     def check_contact(self, step: dict[str, Any] | None) -> None:
-        """检查接触属性、接触形式、区域角色、初始间隙和诊断输出。"""
+        """Check contact properties, formulation, surface roles, clearance, and outputs."""
         contacts = [
             item
             for item in self.spec.get("connections", [])
-            if "contact" in _token(item.get("kind")) or "接触" in _token(item.get("kind"))
+            if "contact" in _token(item.get("kind"))
         ]
         if not contacts:
             return
@@ -483,7 +483,7 @@ class SemanticChecker:
         )
 
     def check_static(self) -> None:
-        """执行静力分析的材料、网格、刚体控制、激励和接触检查。"""
+        """Run static analysis checks: step, mesh, constitutive law, BCs, loads, contact."""
         step = self.check_step(
             "static.step", {"static", "staticstep", "staticgeneral"}, "StaticStep"
         )
@@ -528,7 +528,7 @@ class SemanticChecker:
         self.check_contact(step)
 
     def check_modal(self) -> None:
-        """执行模态分析的质量、刚度、边界意图和模态输出检查。"""
+        """Run modal analysis checks: frequency step, density, BC intent, mode outputs."""
         step = self.check_step(
             "modal.step", {"frequencystep", "frequency", "modal"}, "FrequencyStep"
         )
@@ -574,7 +574,7 @@ class SemanticChecker:
         )
 
     def check_dynamic(self, *, explicit: bool) -> None:
-        """按显式或隐式动力类型检查分析步、时长、激励和能量要求。"""
+        """Run implicit/explicit dynamics checks: step, duration, excitation, energy."""
         if explicit:
             step = self.check_step(
                 "explicit.step",
@@ -641,7 +641,7 @@ class SemanticChecker:
                 )
 
     def _has_thermal_condition(self) -> bool:
-        """判断边界条件或载荷中是否包含热学条件。"""
+        """Return True when thermal boundary conditions or loads are declared."""
         return any(
             any(word in _token(item.get("kind")) for word in _THERMAL_KIND_WORDS)
             for collection in ("boundary_conditions", "loads")
@@ -649,7 +649,7 @@ class SemanticChecker:
         )
 
     def check_heat(self, *, transient: bool) -> None:
-        """按稳态或瞬态传热类型检查热属性、热单元、热条件和输出。"""
+        """Run steady/transient heat-transfer checks for conductivity, density, and BCs."""
         step = self.check_step(
             "heat.step",
             {"heattransferstep", "heattransfer", "steadyheattransfer", "transientheattransfer"},
@@ -689,7 +689,7 @@ class SemanticChecker:
             )
 
     def check_coupled(self) -> None:
-        """检查温度—位移耦合分析的材料、单元、约束和输出。"""
+        """Run coupled temp-displacement checks for properties, elements, and constraints."""
         step = self.check_step(
             "coupled.step",
             {
@@ -737,7 +737,7 @@ class SemanticChecker:
     def report(
         self, profiles: list[str], normalization_warnings: list[dict[str, str]]
     ) -> dict[str, Any]:
-        """合并规范化警告，汇总检查数量并生成最终语义报告。"""
+        """Combine normalization warnings with profile checks into final report."""
         for warning in normalization_warnings:
             self.add("contract.normalization", "WARN", warning["message"], warning["path"])
         counts = {
@@ -762,7 +762,7 @@ class SemanticChecker:
 
 
 def semantic_preflight(raw: Any) -> dict[str, Any]:
-    """先规范化原始规格，再按分析类型执行对应语义检查。"""
+    """Normalize raw input and run profile-aware semantic preflight checks."""
     normalized = normalize_analysis_spec(raw)
     if normalized["status"] == "FAIL":
         unsupported = any(
@@ -815,7 +815,7 @@ def semantic_preflight(raw: Any) -> dict[str, Any]:
             "analysis.profile", "UNSUPPORTED", "no semantic profile is available", analysis_type
         )
     if any(
-        "contact" in _token(item.get("kind")) or "接触" in _token(item.get("kind"))
+        "contact" in _token(item.get("kind"))
         for item in spec.get("connections", [])
     ):
         profiles.append("contact")

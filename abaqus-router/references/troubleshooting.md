@@ -1,67 +1,67 @@
-# Abaqus 常见错误排查
+# Abaqus Troubleshooting Guide
 
-## 连接错误
+## Connection & Runtime Errors
 
-| 错误 | 原因 | 解决 |
-|------|------|------|
-| "未找到Abaqus安装" | Abaqus 未安装或PATH中找不到 | 安装Abaqus，或设置 `ABAQUS_COMMAND` 环境变量 |
-| Abaqus 启动或连接失败 | 安装、许可证或进程状态异常 | 保留原始错误；不要反复启动 Abaqus，修复原因后再重试 |
-| 检测到已运行的 Abaqus/CAE | 当前会话无法确定目标实例 | 关闭不需要的 Abaqus/CAE 后重试 |
-| "request did not complete" | 本次请求超时 | 记录 `request_id`；先检查模型状态，不要盲目重放写脚本 |
+| Error | Likely Cause | Resolution |
+|---|---|---|
+| "Abaqus installation not found" | Abaqus missing or absent from `PATH` | Install Abaqus or set `ABAQUS_COMMAND` environment variable |
+| Launch / license connection failed | Install path, license server, or daemon issue | Preserve original error; inspect root cause rather than retrying launch repeatedly |
+| Running Abaqus/CAE detected | Session cannot select target instance | Close unneeded CAE instances and retry |
+| "request did not complete" | Request timed out | Record `request_id`; inspect model state before re-running mutating scripts |
 
-## Python API 常见错误
+## Common Python API Errors
 
-### KeyError — 键不存在
+### `KeyError` — Missing Repository Key
 
-```
+```text
 KeyError: 'badKey'
 ```
-→ 根据错误返回的可用键和相似键检查对象名称
+-> Check key casing and spelling against available keys reported in `error.recovery`.
 
-### AttributeError — 属性/方法不存在
+### `AttributeError` — Invalid Member or Method
 
-```
+```text
 AttributeError: 'Material' object has no attribute 'Elestic'
 ```
-→ 先读取顶层 `error.recovery` 返回的真实对象类型和 `possible_members`。已知规范名称时用 `--call` 或 `--member` 精确查询；名称未知时才把原始操作拆成一个原子 `--need`，只从数据库返回的真实候选中重新选择
+-> Read object type and `possible_members` from `error.recovery`. If you already know the symbol, check it exactly with `query_api_detail.py --call` or `--member`; otherwise run a single atomic `--need` query and select only from grounded candidates.
 
-### NameError — 未导入模块
+### `NameError` — Missing Constants Import
 
-```
+```text
 NameError: name 'THREE_D' is not defined
 ```
-→ 在 Abaqus 脚本中添加：`from abaqusConstants import *`
+-> Add `from abaqusConstants import *` inside the Abaqus Python script.
 
-### TypeError — 参数错误
+### `TypeError` — Wrong Signature / Keyword
 
-```
+```text
 TypeError: unexpected keyword argument 'E'
 ```
-→ 立即停止猜参；先读取 `error.recovery` 的 `callable_signature` 和 `possible_keywords`。如果仍缺少完整重载，已知规范名称时用 `get_api_detail.py --call Receiver.method` 精确查询，名称未知时才提交一个原子 `--need`
+-> Stop guessing keywords immediately. Inspect `callable_signature` and `possible_keywords` in `error.recovery`, or query exact overloads via `python scripts/query_api_detail.py --call Receiver.method`.
 
-## 不收敛问题
+## Solver Convergence Failures
 
-| 症状 | 可能原因 | 解决 |
-|------|----------|------|
-| Too many increment attempts | 增量过大或强非线性 | 减小 initialInc；增大 maxNumInc |
-| 刚体位移 (numerical singularity) | 约束不足 | 添加额外约束；检查是否有未连接的部件 |
-| 负特征值 | 局部失稳或约束不足 | 添加稳定化 (stabilization)；检查接触 |
-| 局部塑性应变过大 | 网格过粗或荷载过大 | 加密网格；分步施加荷载 |
+| Symptom | Possible Cause | Resolution |
+|---|---|---|
+| Too many increment attempts | Initial step too large or strong nonlinearity | Decrease `initialInc`, raise `maxNumInc` |
+| Numerical singularity | Underconstrained rigid-body modes | Add missing supports; inspect unconnected components |
+| Negative eigenvalues | Local instability or insufficient restraint | Review BCs/constraints; add stabilization if physical |
+| Excessive local plastic strain | Coarse mesh or overly large load step | Refine local mesh; ramp load cleanly |
 
-## 建模常见错误
+## Common Modeling Mistakes
 
-| 错误 | 解决 |
-|------|------|
-| 忘记指派截面 | `part.SectionAssignment(region=..., sectionName=...)` |
-| 材料缺少密度（模态分析） | `mat.Density(table=((7.85e-9,),))` |
-| 作业未创建就提交 | 先 `mdb.Job(name=..., model=...)` |
-| 提交后 ODB 尚无结果帧 | 作业仍在 SUBMITTED/RUNNING，或已 ABORTED/TERMINATED | 用后续短调用查询一次 `job.status`；只有 `COMPLETED` 才读取 ODB，失败时查看 `.dat/.msg/.sta` |
-| 单位制混乱 | Abaqus 没有内建单位开关；沿用现有工程约定，或在材料/荷载/时间进入任务时明确一套自洽单位 |
-| 坐标硬编码 | 用 `part.sets['MySet']` 代替 `findAt((x,y,z))` |
+| Mistake | Fix |
+|---|---|
+| Missing section assignment | `part.SectionAssignment(region=..., sectionName=...)` |
+| Missing density (modal/dynamic) | `mat.Density(table=((7.85e-9,),))` |
+| Job submitted before creation | Create with `mdb.Job(name=..., model=...)` first |
+| ODB lacks frames after submission | Job is still `SUBMITTED`/`RUNNING` or failed; check status in one separate call, open ODB only when `COMPLETED`, inspect `.dat/.msg/.sta` on abort |
+| Unit system mismatch | Abaqus has no built-in unit switch; enforce explicit consistent units across geometry, `E`, `rho`, gravity, and loads |
+| Hardcoded coordinates | Use named Sets (`part.sets['MySet']`) via `getByBoundingBox` instead of brittle `findAt((x,y,z))` |
 
-## 应遵循的调试原则
+## Debugging Principles
 
-1. **错误不是 API 文档**：诊断信息只用于定位失败；方法名、参数数量和类型以 离线 API 数据库的精确详情为准
-2. **按里程碑执行**：复杂模型分阶段创建；对已有模型先用独立的只读脚本查询目标状态
-3. **生成前取上下文**：把当前里程碑的全部写入、结果和诊断 needs 一次交给 `scripts/retrieve_api_bundle.py`；数据库不能证明 Region、几何选取和求解流程正确，复杂任务仍要拆成可观察的里程碑
-4. **API 错误停止重试**：遇到 `KeyError`、`AttributeError`、`TypeError` 或参数错误时，先使用 `error.recovery` 的运行时证据；证据不足时只做一次精确符号查询或原子操作检索，不凭报错猜下一个名称或参数，也不自动重复执行
+1. **Errors are not API documentation**: Diagnostics locate failure only; always verify method names, argument counts, and types against the bundled API SQLite DB.
+2. **Work in observable milestones**: Break complex builds into milestones; inspect existing models first using `scripts/inspect_model.py`.
+3. **Fetch grounded context before scripting**: Send all milestone writes, queries, and diagnostics together to `scripts/query_api_bundle.py`; database contracts do not prove geometry/region choices or solver physics, so keep steps verifiable.
+4. **Stop guessing on API exceptions**: On `KeyError`, `AttributeError`, or `TypeError`, inspect runtime recovery data first, run at most one targeted symbol lookup (`query_api_detail.py`) if needed, and never brute-force retry guessed signatures.

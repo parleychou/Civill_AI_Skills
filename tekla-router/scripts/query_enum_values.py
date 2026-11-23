@@ -17,15 +17,15 @@ from _tekla_db import (
 )
 
 
-ENUM_VALUE_PATTERN = re.compile(r"\s*Value:\s*([^\r\n]+)\s*\Z")
+ENUM_VALUE_PATTERN = re.compile(r"(?:.*\r?\n)?\s*Value:\s*([^\r\n]+)\s*\Z", re.DOTALL)
 
 
-def enum_value(symbol_key: str, detail_blob: bytes) -> str:
+def enum_value(symbol_key: str, detail_blob: bytes | str | None) -> str:
     """Extract the documented enum value from one revision detail body."""
     body = detail_text(detail_blob)
-    match = ENUM_VALUE_PATTERN.fullmatch(body)
+    match = ENUM_VALUE_PATTERN.search(body)
     if match is None:
-        raise ValueError(f"{symbol_key} 的枚举成员详情中缺少可解析的 Value")
+        raise ValueError(f"Missing parseable Value in enum member detail for {symbol_key}")
     return match.group(1).strip()
 
 
@@ -44,7 +44,7 @@ def main() -> None:
         year, bit = resolve_query_version(conn, args.version)
         enum_type = find_type(conn, bit, args.enum)
         if int(enum_type["kind"]) != 5:
-            raise ValueError(f"{enum_type['symbol_key']} 不是 enumeration 类型")
+            raise ValueError(f"{enum_type['symbol_key']} is not an enumeration type")
         parameters: tuple[object, ...] = (
             int(enum_type["id"]),
             bit,

@@ -1,56 +1,51 @@
-# Abaqus 温度—位移耦合分析
+# Abaqus Coupled Thermal-Stress Analysis
 
-先明确是单向顺序耦合还是热—力双向完全耦合，不能只因用户说“热应力”就选择完全耦合。
+First determine whether the physics require one-way sequential coupling or two-way fully coupled thermo-mechanical interaction—never choose fully coupled analysis solely because "thermal stress" is requested.
 
-## 路径选择
+## Path Selection
 
-| 物理关系 | 路径 |
+| Physical Coupling | Workflow |
 |---|---|
-| 温度影响变形/应力，力学响应不反馈温度 | 热分析 → 温度场映射 → 结构分析 |
-| 摩擦热、塑性耗散或变形显著改变传热 | `CoupledTempDisplacementStep` |
+| Temperature affects stress/strain; mechanical response does not feed back into heat | Thermal analysis -> Temperature field mapping -> Structural analysis |
+| Frictional heating, plastic dissipation, or large geometry change alters heat transfer | `CoupledTempDisplacementStep` |
 
-顺序耦合是两个可独立验证的分析。必须记录热 ODB、Step、Frame、源区域、目标区域、网格
-是否一致以及插值/映射方式。不要只记录一个文件路径就宣称温度已正确导入。
+Sequential coupling comprises two independently verifiable analyses. Record the thermal ODB, step, frame, source region, target region, mesh matching status, and interpolation/mapping scheme; never claim temperature import is verified based solely on a file path.
 
-## 材料和参考温度
+## Materials and Reference Temperature
 
-完全耦合或热应力通常需要：
+Fully coupled or thermal-stress analyses typically require:
 
-- 力学本构，例如弹性参数。
-- `Material.Conductivity`。
-- `Material.Expansion`，并明确 `zero` 或项目参考温度。
-- 瞬态还需要 `Material.Density` 和 `Material.SpecificHeat`。
+- Mechanical constitutive model (e.g., elasticity parameters).
+- `Material.Conductivity`.
+- `Material.Expansion` with explicit `zero` or reference temperature.
+- For transient response: `Material.Density` and `Material.SpecificHeat`.
 
-初始温度、热膨胀零应变温度和导入温度的基准必须一致。缺失参考温度会使看似正确的温差
-产生错误热应变。
+Initial temperature, zero-thermal-strain reference temperature, and imported temperature fields must share a consistent datum. Missing or mismatched reference temperatures turn valid temperature differences into spurious thermal strains.
 
-## 完全耦合
+## Fully Coupled Analysis
 
-版本化 API 主入口为：
+Primary versioned API entries:
 
 - `Model.CoupledTempDisplacementStep(name, previous, response=..., ...)`
 - `Material.Expansion(type=..., zero=..., table=...)`
 
-稳态/瞬态、`timePeriod`、`deltmx`、`nlgeom` 和增量参数必须由物理过程决定。完全耦合使用
-带温度自由度的耦合单元，例如 C3D8T/C3D8RT/C3D10MT；不能使用纯热 DC* 或纯结构
-C3D8R 替代。
+Steady-state vs. transient response, `timePeriod`, `deltmx`, `nlgeom`, and incrementation follow the governing physics. Use coupled elements carrying temperature DOFs (such as `C3D8T`, `C3D8RT`, or `C3D10MT`); never substitute pure thermal `DC*` or pure structural `C3D8R` elements.
 
-## 顺序耦合
+## Sequential Coupling
 
-1. 热模型使用 `HeatTransferStep` 和热单元求解。
-2. 确认热 ODB 的温度字段、Step、Frame 和时间点。
-3. 在结构模型中创建来自结果文件的温度预定义场；写代码前查询当前版本的温度场 API。
-4. 相同网格映射与不同网格插值要分别验证节点/区域覆盖率。
-5. 结构模型使用结构单元、力学 BC 和结构分析步。
+1. Solve the thermal model with `HeatTransferStep` and thermal elements.
+2. Confirm temperature field availability, step, frame, and time points in the thermal ODB.
+3. Define a predefined Temperature field in the structural model referencing the thermal result file; query the exact Temperature API contract before coding.
+4. Separately verify node/region coverage whether using compatible meshes or dissimilar-mesh interpolation.
+5. Solve the structural model with structural elements, mechanical BCs, and structural steps.
 
-不要在同一个 Part 上简单把 DC* 单元名称改成 C3D* 就假定节点顺序、集合和映射已经正确。
+Never swap element codes from `DC*` to `C3D*` on an existing part while assuming node ordering, sets, and field mapping match automatically.
 
-## BC、输出和验证
+## BCs, Outputs, and Verification
 
-- 热侧需要温度、热流、对流或辐射条件。
-- 力学侧必须控制刚体运动；没有机械外载不代表不需要力学约束。
-- 常用输出：`NT/NT11`、`U`、`S`，按需要增加热流和应变变量。
-- 完全耦合模型必须同时确认温度和位移字段存在。
+- Thermal side requires temperature, flux, convection, or radiation BCs.
+- Mechanical side requires rigid-body motion restraint—absence of external mechanical loads does not remove support requirements.
+- Standard outputs: `NT`/`NT11`, `U`, `S`, plus heat flux and thermal/mechanical strain as needed.
+- Fully coupled models must verify both temperature and displacement fields exist in the ODB.
 
-结果验证包括热平衡、力/力矩平衡、参考温度、热应变数量级、温度映射覆盖率和网格收敛。
-固定端或材料界面的应力峰值需要奇异性判断，不能直接把全局最大 Mises 用作验收值。
+Verify thermal energy balance, force/moment equilibrium, reference temperature consistency, thermal strain magnitude check, mapping coverage, and mesh convergence. Check peaks near fixed boundaries or material interfaces for stress singularity rather than treating global max Mises as directly allowable.

@@ -1,61 +1,53 @@
-# `analysis_spec` 分析任务契约
+# `analysis_spec` Analysis Task Contract
 
-在创建分析步、提交 Job 或解释结果前，用一个结构化 `analysis_spec` 固定用户要求。
-它是任务契约，不是 Abaqus 输入文件，也不能代替后续的版本化 API 契约查询。
+Before creating steps, submitting a job, or interpreting results, capture the user requirements in a structured `analysis_spec`. It is a task contract, not an Abaqus input file, and it does not replace subsequent versioned API contract queries.
 
-## 使用时机
+## When to Use
 
-- 纯查询、纯几何编辑或只查看模型时不强制创建。
-- 完整分析任务、提交 Job、提取并判定结果时必须创建或沿用同一份规格。
-- 不提交 Job、不宣称分析正确的独立材料、网格或载荷修改，不强制建立完整规格。
-- 信息不足时保留缺项并报告，不能自行补材料、单位、边界条件、接触、`nlgeom` 或验收阈值。
+- Not mandatory for pure queries, geometry-only edits, or read-only inspection.
+- Mandatory when creating or reusing a complete analysis workflow, submitting a job, or extracting and evaluating results.
+- Not required for standalone material, mesh, or load edits that do not submit a job or claim analysis validity.
+- When engineering data are missing, preserve omissions and report them rather than fabricating materials, units, boundary conditions, contact settings, `nlgeom`, or acceptance thresholds.
 
-机器可读约束见 `references/analysis-spec.schema.json`。将规格保存为 JSON 后运行：
+Machine-readable constraints are defined in `references/analysis-spec.schema.json`. After saving the spec to JSON, run:
 
-```text
-`python scripts/validate_analysis_spec.py analysis_spec.json`
+```bash
+python scripts/validate_spec.py analysis_spec.json
 ```
 
-该调用一次完成结构规范化和按分析类型的工程语义检查。分析配置完成后、首次提交 Job 前
-运行一次；规格变化后，只在下一次提交或结果判定前重新运行，不在每个建模里程碑重复运行。
+This single call performs both schema normalization and profile-aware engineering semantic checks. Run it once after configuring the analysis and before the first job submission; re-run only when the specification changes before the next submission or result gate check—not after every modeling milestone.
 
-- `PASS`：现有规格证据通过全部规则，不表示求解结果已经验证正确。
-- `WARN`：配置可能合法，但需要用户或工程依据确认；不能自动修改。
-- `FAIL`：存在确定缺项、未知字段或内部矛盾，停止写入或提交。
-- `UNSUPPORTED`：规则集未覆盖该求解过程，不能套用相近分析类型。
+- `PASS`: Available specification evidence passes all rules; does not prove solver results are verified.
+- `WARN`: Configuration may be valid but requires user confirmation or engineering justification; never modify silently.
+- `FAIL`: Definite missing items, unknown fields, or internal contradictions exist; halt writes or submission.
+- `UNSUPPORTED`: The rule set does not cover this solver procedure; do not substitute a neighboring analysis type.
 
-退出码 `0` 对应 `PASS/WARN`，退出码 `2` 对应 `FAIL/UNSUPPORTED`。判断流程状态时读取
-JSON 顶层 `status`，不能仅依赖退出码。
+Exit code `0` corresponds to `PASS`/`WARN`, and exit code `2` corresponds to `FAIL`/`UNSUPPORTED`. Always inspect the top-level JSON `status` field rather than relying solely on the exit code.
 
-## 顶层字段
+## Top-Level Fields
 
-| 字段 | 含义 | 关键约束 |
+| Field | Meaning | Key Constraints |
 |---|---|---|
-| `schema_version` | 契约版本 | 当前固定为 `1.0` |
-| `analysis_type` | 求解过程 | 使用 schema 中的规范值 |
-| `units` | 一致单位约定 | 明确长度、力、质量、时间和温度单位 |
-| `materials` | 材料与指派意图 | 分析允许无材料时显式写 `[]`，不能省略 |
-| `geometry` | 零件/实例/现有模型引用 | 至少一项，选区写入 `regions` |
-| `steps` | 分析步及其关键参数 | 至少一项，`kind` 应对应预期求解过程 |
-| `boundary_conditions` | 约束和边界条件 | 自由模态等无约束任务显式写 `[]` |
-| `connections` | Tie、耦合、接触等 | 无连接时显式写 `[]` |
-| `loads` | 荷载、预定义场、初始条件 | 无载荷的模态分析写 `[]` |
-| `mesh` | 几何与单元库/单元类型映射 | 解析刚体可使用 `NONE` 和空单元列表 |
-| `outputs` | 所需场输出/历史输出 | 至少一项，变量名必须显式列出 |
-| `acceptance_criteria` | 可判定的验收条件 | 至少一项；最低限度可检查求解终态 |
+| `schema_version` | Contract version | Currently fixed to `1.0` |
+| `analysis_type` | Solver procedure | Use a canonical value from the schema |
+| `units` | Consistent unit convention | Explicitly declare length, force, mass, time, and temperature units |
+| `materials` | Materials and assignment intent | Explicitly write `[]` when no material is needed; never omit |
+| `geometry` | Parts, instances, or existing model references | At least one item; record selected regions in `regions` |
+| `steps` | Analysis steps and key parameters | At least one item; `kind` must match the target procedure |
+| `boundary_conditions` | Constraints and BCs | Explicitly write `[]` for unconstrained tasks such as free-free modal |
+| `connections` | Tie constraints, couplings, contact, etc. | Explicitly write `[]` when no connections exist |
+| `loads` | Loads, predefined fields, initial conditions | Write `[]` for unloaded modal analysis |
+| `mesh` | Geometry-to-element-library/type mapping | Analytical rigid bodies may use `NONE` and an empty element list |
+| `outputs` | Required field and history outputs | At least one item; variable names must be listed explicitly |
+| `acceptance_criteria` | Evaluable acceptance criteria | At least one item; minimum checks solver terminal state |
 
-`name`、`model_name`、`job_name` 和 `metadata` 是可选追踪字段。类别对象不认识的扩展数据
-放进其 `parameters`、`properties` 或顶层 `metadata`，不要添加近似拼写的新字段。
+`name`, `model_name`, `job_name`, and `metadata` are optional tracking fields. Place unrecognized domain metadata inside `parameters`, `properties`, or top-level `metadata` rather than inventing similarly spelled fields.
 
-传给 Abaqus `name=` 的名称必须先满足 CAE 官方命名规范，不能因为内核 repository 暂时
-接受就视为合法：名称不得以下划线或空格开头/结尾，不得包含句点、双引号或反斜杠，
-`Assembly` 为保留名；Model/Job 的数字开头例外和额外禁用字符分别处理。Part、Model、
-Instance、Set、Surface、Feature、Job 最长 80 字符，其他对象通常最长 38 字符。普通
-Python 变量名、`mesh.id` 和验收准则 ID 不属于 Abaqus 对象名，不套用这组规则。
+Names passed to Abaqus `name=` parameters must satisfy official CAE naming rules rather than assuming kernel repository acceptance equals validity: names must not begin or end with underscores or spaces, must not contain periods, double quotes, or backslashes, and `Assembly` is reserved. Model and Job names have exceptions for leading digits and their own forbidden character sets. Part, Model, Instance, Set, Surface, Feature, and Job names allow up to 80 characters; most other objects allow up to 38 characters. Plain Python variable names, `mesh.id`, and acceptance criterion IDs are not Abaqus object names and do not follow those limits.
 
-## 分析类型
+## Analysis Types
 
-规范值为：
+Canonical values:
 
 - `static`
 - `modal`
@@ -65,38 +57,34 @@ Python 变量名、`mesh.id` 和验收准则 ID 不属于 Abaqus 对象名，不
 - `heat_transfer_transient`
 - `coupled_temp_displacement`
 
-接触是分析特征，不是求解过程。接触静力问题应写 `analysis_type: "static"`，并在
-`connections` 中加入 `kind: "contact"`；不要把 `contact` 填入 `analysis_type`。
+Contact is an analysis feature, not a solver procedure. For contact statics, specify `analysis_type: "static"` and add `kind: "contact"` under `connections`; never put `contact` in `analysis_type`.
 
-## 按分析类型执行的检查
+## Checks by Analysis Type
 
-| 分析类型 | 重点检查 |
+| Analysis Type | Primary Checks |
 |---|---|
-| 静力 | StaticStep、Standard 单元、材料指派、本构、刚体位移控制、荷载路径 |
-| 模态 | FrequencyStep、弹性与密度、Standard 单元、自由/约束边界意图、振型输出 |
-| 隐式动力 | ImplicitDynamicsStep、密度、Standard 单元、正的事件时长和动力激励 |
-| 显式动力 | ExplicitDynamicsStep、密度、Explicit 单元、事件时长、激励、能量历史、质量缩放证据 |
-| 稳态热 | HeatTransferStep、导热系数、热单元、热边界/热源、温度输出 |
-| 瞬态热 | 稳态热检查项，再加密度、比热和正的持续时间 |
-| 温度—位移耦合 | 耦合分析步、热—力材料属性、耦合单元、热边界、力学约束、U/NT 输出 |
-| 接触附加检查 | 接触属性、接触形式、接触面角色、初始间隙、接触输出、有限滑移的 nlgeom 决策 |
+| Static | StaticStep, Standard elements, material assignments, constitutive law, rigid-body control, load path |
+| Modal | FrequencyStep, elasticity and density, Standard elements, free vs. constrained BC intent, mode shape output |
+| Implicit Dynamic | ImplicitDynamicsStep, density, Standard elements, positive event duration and dynamic excitation |
+| Explicit Dynamic | ExplicitDynamicsStep, density, Explicit elements, duration, excitation, energy history, mass-scaling evidence |
+| Steady Heat Transfer | HeatTransferStep, conductivity, thermal elements, thermal BCs/sources, temperature output |
+| Transient Heat Transfer | Steady heat checks plus density, specific heat, and positive duration |
+| Coupled Temp-Displacement | Coupled step, thermo-mechanical properties, coupled elements, thermal BCs, mechanical constraints, U/NT outputs |
+| Contact Add-on Checks | Contact properties, formulation, surface roles, initial clearance, contact outputs, `nlgeom` decision for finite sliding |
 
-接触检查与主分析类型叠加。例如接触静力同时执行静力和接触规则；接触本身不是
-`analysis_type`。
+Contact checks overlay the primary analysis profile. For example, contact statics runs both static and contact rules; contact itself is not an `analysis_type`.
 
-### 容易误判的边界
+### Common Pitfalls
 
-- 自由—自由模态允许 `boundary_conditions: []`，但必须在 FrequencyStep 的
-  `parameters.boundary_mode` 中明确写 `free_free`。
-- 模态不要求普通外载荷；发现外载荷只给警告，不把它当成模态激励。
-- 解析/离散刚体可以没有材料和网格；混合模型只对可变形几何要求材料指派和单元。
-- 塑性或接触本身不等于必须 `nlgeom=ON`；有限滑移且关闭时给出风险警告，但不自动修改。
-- 瞬态热必须同时有密度和比热，稳态热不套用该要求。
-- 接触对采用 main/secondary 面；general contact 不强制 master/slave。
-- 校验只检查规格证据。集合是否为空、截面是否实际指派、Job 消息和 ODB 字段是否存在，
-  由后续模型、Job 和 ODB 检查器确认。
+- Free-free modal analysis allows `boundary_conditions: []`, provided `FrequencyStep.parameters.boundary_mode` is explicitly set to `free_free`.
+- Modal analysis does not require ordinary external loads; present loads trigger a warning rather than being treated as modal excitation.
+- Analytical/discrete rigid bodies do not require materials or meshes; hybrid models require material assignments and elements only for deformable geometry.
+- Plasticity or contact alone does not mandate `nlgeom=ON`; finite sliding with `nlgeom=OFF` triggers a warning without auto-enabling it.
+- Transient heat transfer requires both density and specific heat; steady-state heat transfer does not.
+- Pair contact requires `main`/`secondary` surfaces; general contact does not enforce `master`/`slave` roles.
+- Spec validation inspects declared evidence only. Whether sets are non-empty, sections are assigned, or job diagnostics/ODB fields exist is confirmed by downstream Model, Job, and ODB inspectors.
 
-## 最小示例
+## Minimal Example
 
 ```json
 {
@@ -193,15 +181,12 @@ Python 变量名、`mesh.id` 和验收准则 ID 不属于 Abaqus 对象名，不
 }
 ```
 
-## 不可静默处理的细节
+## Details Never Handled Silently
 
-- Abaqus 不保存或转换单位制；`system` 只是项目标签，各物理量仍须量纲自洽。
-- 材料密度、比热、导热系数等数值保留用户原值，规范化脚本不做单位换算。
-- `loads: []` 可能是合法的自由模态；`materials: []` 可能是合法的解析刚体。是否合理由
-  同一次校验中的分析类型规则判断，不能在结构规范化阶段一刀切。
-- 自由—自由模态必须把 `boundary_conditions` 明确写成 `[]`；不能因列表为空就自动补固定约束。
-- `element_library` 只接受 `STANDARD`、`EXPLICIT` 或 `NONE`。规范化器会统一大小写，
-  但不会替换单元类型。
-- `outputs` 写用户要判定的量；不能因为 Abaqus 有默认输出就省略。
-- 验收阈值必须带来源。没有设计阈值时可只保留 `solver_terminal_state`，但不能把经验值冒充
-  设计许用值。
+- Abaqus does not store or convert unit systems; `system` is a project label, so physical quantities must remain dimensionally consistent.
+- Numeric values for density, specific heat, conductivity, etc. keep user inputs as-is; the normalizer performs no unit conversions.
+- `loads: []` may be valid for free modal analysis; `materials: []` may be valid for analytical rigid bodies. Validity is evaluated in the same profile check rather than rejected unconditionally during schema normalization.
+- Free-free modal analysis must explicitly declare `boundary_conditions: []`; never auto-add fixed supports because the list is empty.
+- `element_library` accepts only `STANDARD`, `EXPLICIT`, or `NONE`. Normalization uppercases values without rewriting element types.
+- `outputs` must list variables needed for evaluation rather than omitting them on account of Abaqus defaults.
+- Every numeric acceptance threshold must specify `source`. If design limits are absent, retain `solver_terminal_state` alone rather than presenting rules of thumb as design allowables.

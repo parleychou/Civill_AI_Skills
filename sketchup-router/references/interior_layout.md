@@ -1,41 +1,41 @@
-# 室内布置
+# Interior Layout & Furniture Modeling Reference
 
-## 1. 朝向
+## 1. Orientation Conventions
 
-家具的朝向是有含义的：床头靠墙，电视屏幕朝床或沙发，餐椅面朝餐桌，柜门朝向能取用的一侧。
+Furniture orientation defines spatial usability: headboards against walls, TV screens facing seating/beds, dining chairs facing tables, cabinet doors opening into clear zones.
 
-- 每件家具在自己的局部坐标里建好（约定正面朝 -Y），再整体旋转、平移到位。靠垫、腿、把手等部件都放在这件家具的组里，随它一起旋转。
-- 把朝向写进属性，例如 `set_attribute("cad_bridge", "facing", "床")`，方便之后查找。但属性和名字写对了，不代表几何真的转对了：放好后让代码返回正面在世界坐标里的朝向 `inst.transformation.yaxis.reverse.to_a`（正面朝局部 -Y），和应该朝的方向对一下。
-- 墙上的电视、壁柜：确认装在哪面墙、正面朝向哪个房间，同样用返回的正面朝向核对。
+- Model each furniture assembly in its own local coordinate system (convention: front face aligned with local `-Y`), then translate and rotate the complete group/component instance into place. Keep legs, cushions, pulls, and panels inside the same parent group so they transform together.
+- Store facing metadata explicitly, e.g. `set_attribute("cad_bridge", "facing", "bed")`, and verify actual world facing direction from the instance transform rather than assuming:
+  `inst.transformation.yaxis.reverse.to_a` (for local `-Y` front) should match the room interior vector.
+- Wall-mounted TVs and cabinets must verify both wall attachment plane and world normal facing into the room.
 
-## 2. 常用尺寸（住宅）
+## 2. Standard Residential Clearances
 
-| 项目 | 常用值 |
+| Element / Zone | Typical Dimension |
 |---|---|
-| 主要通道净宽 | 800–900 mm |
-| 门扇开启范围 | 不放固定家具，不放椅背 |
-| 餐桌边到餐椅拉出后的椅背 | 约 600 mm |
-| 茶几到沙发前沿 | 350–500 mm |
-| 床边通行宽度 | 至少一侧 ≥ 600 mm |
-| 马桶占位宽 | 650–750 mm |
-| 双人床 | 1500 或 1800 × 2000 mm |
-| 餐桌、书桌高 | 750 mm |
+| Main circulation aisle clear width | `800–900 mm` |
+| Door swing arc zone | Keep clear of fixed millwork and chair backs |
+| Dining table edge to pulled-out chair back | `~600 mm` |
+| Coffee table to sofa front edge | `350–500 mm` |
+| Bedside walkway clearance | At least one side `>= 600 mm` |
+| Toilet alcove clear width | `650–750 mm` |
+| Double bed footprint | `1500` or `1800 x 2000 mm` |
+| Dining table & desk height | `750 mm` |
 
-## 3. 精细程度
+## 3. Level of Detail
 
-用户要精细模型时，一件家具拆成多个有名字的小部件，比一个大方块更像：
+When the user requests detailed interior modeling, break monolithic boxes into named sub-components:
+- **Cabinets / Millwork**: carcass box, doors, drawers, toe-kick, countertop, hardware pulls.
+- **Sofas / Chairs**: base frame, seat cushions, backrest cushions, armrests, legs.
+- **Beds**: bed frame, mattress, headboard, pillows, duvet.
+- **Bathrooms**: vanity cabinet, countertop, basin, faucet, mirror, toilet.
 
-- 柜：柜体、门、抽屉、踢脚、台面、把手
-- 沙发、椅：底座、坐垫、靠垫、扶手、腿
-- 床：床架、床垫、床头板、枕头、被子
-- 卫浴：浴室柜、台面、面盆、龙头、镜子、马桶
+Instantiate repeating small hardware (handles, chairs, luminaires) from shared `ComponentDefinition`s. Assign distinct materials across wood, fabric, stone, brushed metal, and glass.
 
-重复的小部件（把手、椅子、灯具）用组件。材质不要全用一个纯色：木、布、石材、金属、玻璃分开。
+## 4. Pre-Delivery Inspection Checklist
 
-## 4. 交付前检查
-
-- 门扇开启不撞家具
-- 家具之间、家具和墙不互相穿插
-- 洁具、灯具、把手尺寸正常，没有被放大或缩小
-- 窗台上的东西、窗帘不穿出墙和玻璃
-- 部件不悬空，没有因为重跑而叠出两份（见 SKILL.md 第 13 条）
+- Door swing arcs do not collide with adjacent furniture.
+- Zero interpenetration between furniture items or walls/columns.
+- Plumbing fixtures, lighting, and pulls are scaled realistically (never scaled 25.4x due to missing `.mm`).
+- Window sill decor and drapery stay clear of exterior wall glazing planes.
+- No floating fixtures and no duplicated overlapping instances from script reruns (see Rule 13 in `SKILL.md`).

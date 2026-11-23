@@ -48,23 +48,14 @@
         "coupled_temp_displacement"
       ],
       "x-aliases": {
-        "静力": "static",
-        "静力分析": "static",
+        "static_analysis": "static",
         "static_general": "static",
-        "模态": "modal",
-        "模态分析": "modal",
+        "modal_analysis": "modal",
         "frequency": "modal",
-        "隐式动力": "dynamic_implicit",
         "implicit_dynamic": "dynamic_implicit",
-        "显式": "dynamic_explicit",
-        "显式动力": "dynamic_explicit",
         "explicit": "dynamic_explicit",
-        "稳态热": "heat_transfer_steady",
         "steady_heat_transfer": "heat_transfer_steady",
-        "瞬态热": "heat_transfer_transient",
         "transient_heat_transfer": "heat_transfer_transient",
-        "温度位移耦合": "coupled_temp_displacement",
-        "温度-位移耦合": "coupled_temp_displacement",
         "coupled_temperature_displacement": "coupled_temp_displacement"
       }
     },

@@ -1,25 +1,19 @@
 # -*- coding: utf-8 -*-
 """
-List functions in a given OpenSTAAD module.
+List functions inside a specified OpenSTAAD module.
 
 Usage:
-    python list_module_functions.py <module> [--limit N]
+    python scripts/query_functions.py <module> [--limit N]
 
-<module> accepts either the full name or the short path name, e.g.:
-    python list_module_functions.py Node
-    python list_module_functions.py member_geometry
-    python list_module_functions.py "Load: Load Cases" --limit 20
+<module> accepts either the full module name or the short path name, e.g.:
+    python scripts/query_functions.py Node
+    python scripts/query_functions.py geometry_node
+    python scripts/query_functions.py "Load: Member Loads" --limit 20
 """
 
 import os
-import sys
-
 import sqlite3
-
-def connect_db(path):
-    """Connect to SQLite database."""
-    return sqlite3.connect(str(path))
-
+import sys
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -27,6 +21,11 @@ if hasattr(sys.stdout, "reconfigure"):
 DB_PATH = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "references", "openstaad_api.db")
 )
+
+
+def connect_db(path):
+    """Connect to SQLite database."""
+    return sqlite3.connect(str(path))
 
 
 def list_functions(module: str, limit: int | None = None):
@@ -49,9 +48,9 @@ def list_functions(module: str, limit: int | None = None):
 
 def main():
     if len(sys.argv) < 2:
-        print("用法: python list_module_functions.py <module> [--limit N]")
-        print("示例: python list_module_functions.py Node")
-        print("      python list_module_functions.py member_geometry")
+        print("Usage: python scripts/query_functions.py <module> [--limit N]")
+        print("Examples: python scripts/query_functions.py geometry_node")
+        print('          python scripts/query_functions.py "Load: Member Loads"')
         sys.exit(1)
 
     module = sys.argv[1]
@@ -63,9 +62,9 @@ def main():
 
     rows = list_functions(module, limit)
 
-    print(f"模块 '{module}' 包含的函数:")
+    print(f"Functions in module '{module}':")
     if not rows:
-        print("  (未找到，请用 list_top_modules.py 确认模块名)")
+        print("  (Not found; run scripts/query_top_modules.py to verify module name)")
         sys.exit(1)
     current_cat = None
     for name, category, purpose in rows:
@@ -74,9 +73,9 @@ def main():
             print(f"[{category}]")
         print(f"  {name}: {purpose[:120] if purpose else ''}")
     if limit and len(rows) == limit:
-        print(f"(显示前 {limit} 个，可能还有更多)")
+        print(f"(Showing first {limit}; more may exist)")
     else:
-        print(f"共 {len(rows)} 个函数")
+        print(f"Total: {len(rows)} functions")
 
 
 if __name__ == "__main__":

@@ -1,59 +1,64 @@
-# Abaqus 模态分析完整工作流
+# Abaqus Modal Analysis Complete Workflow
 
-## 流程总览
+## Workflow Overview
 
+```text
+1. Geometry -> 2. Material (with Density) -> 3. Assembly -> 4. FrequencyStep -> 5. BCs (no loads) -> 6. Mesh -> 7. Submit & Return -> 8. Check Status -> 9. Extract Frequencies & Modes
 ```
-1. 几何建模 → 2. 材料(含密度) → 3. 装配 → 4. FrequencyStep → 5. BC(不需荷载) → 6. 网格 → 7. 提交并返回 → 8. 查询状态 → 9. 提取频率和模态
-```
 
-## 关键差异：与静力分析
+## Key Differences vs. Static Analysis
 
-| 方面 | 静力分析 | 模态分析 |
-|------|---------|---------|
-| 材料 | E, ν 必需 | E, ν, **ρ (密度) 必需** |
-| 荷载 | 必须施加 | **不需要**（模态与荷载无关） |
-| 约束 | 通常必须消除刚体运动 | 由目标决定：约束模态或自由—自由模态 |
-| Step | StaticStep | **FrequencyStep** |
-| 结果 | 应力/位移 | 固有频率 + 振型 |
+| Aspect | Static Analysis | Modal Analysis |
+|---|---|---|
+| Material | `E`, `nu` required | `E`, `nu`, **`rho` (density) required** |
+| Loads | Applied external excitation required | **Not required** (natural modes are load-independent) |
+| Constraints | Rigid-body motion usually restrained | Chosen by intent: constrained modes vs. free-free modes |
+| Step | `StaticStep` | **`FrequencyStep`** |
+| Results | Displacements / stresses | Natural frequencies + mode shapes |
 
-## 步骤详解
+## Step-by-Step Details
 
-### 1. 建模（同静力分析）
+### 1. Modeling (Same as Static Analysis)
 
-### 2. 材料 — 密度是必需的
+### 2. Material — Density is Mandatory
 
 ```python
 mat = model.Material(name='Steel')
 mat.Elastic(table=((210000.0, 0.3),))
-mat.Density(table=((7.85e-9,),))   # ← sequence of sequences；模态分析必须
+mat.Density(table=((7.85e-9,),))   # Sequence of sequences; required for modal extraction
 ```
 
-### 3. 装配（同静力分析）
+### 3. Assembly (Same as Static Analysis)
 
-### 4. 分析步 — FrequencyStep
+### 4. Analysis Step — `FrequencyStep`
 
 ```python
-model.FrequencyStep(name='Modal', previous='Initial',
-                    numEigen=10,          # 提取10阶模态
-                    eigensolver=LANCZOS)   # Lanczos法（大模型推荐）
+model.FrequencyStep(
+    name='Modal',
+    previous='Initial',
+    numEigen=10,          # Extract 10 eigenmodes
+    eigensolver=LANCZOS,  # Lanczos eigensolver (recommended for larger models)
+)
 ```
 
-### 5. BC — 由目标决定，不加外载荷
+### 5. BCs — Driven by Target Intent, Without Applied Loads
 
 ```python
-# 完全固定可直接使用 EncastreBC；部分约束再使用 DisplacementBC。
-model.EncastreBC(name='Fixed', createStepName='Initial',
-                 region=instance.sets['FixedEnd'])
+# Use EncastreBC for full fixation; use DisplacementBC for partial restraints.
+model.EncastreBC(
+    name='Fixed',
+    createStepName='Initial',
+    region=instance.sets['FixedEnd'],
+)
 ```
 
-自由—自由模态不创建 BC，并应预期出现刚体模态；这不是约束遗漏。
+For free-free modal analysis, define no BCs and expect rigid-body modes (~0 Hz); this is expected physics rather than a missing constraint.
 
-### 6. 网格 — 对目标频段做收敛检查
+### 6. Mesh — Frequency Convergence Over Target Modes
 
-低阶频率可能比局部应力对网格不敏感，但不能固定假设“粗 2–3 倍”。至少用
-两档网格比较目标阶次的频率和振型，达到任务所需误差后再停止加密。
+Lower eigenfrequencies are often less mesh-sensitive than peak local stresses, yet never hardcode a "2–3x coarser mesh" heuristic. Compare target frequencies and mode shapes across at least two mesh densities until convergence satisfies task requirements.
 
-### 7. 提交并立即返回
+### 7. Submit and Return Immediately
 
 ```python
 import os
@@ -68,9 +73,9 @@ result = {
 }
 ```
 
-此调用到此结束，同时结束当前聊天回复；不执行 `waitForCompletion()`，也不紧接着自动查询。
+Stop here and return control; never call `waitForCompletion()` or automatically poll status in the same turn.
 
-### 8. 后续独立调用：查询一次状态
+### 8. Subsequent Independent Call: Single Status Check
 
 ```python
 from abaqus import mdb
@@ -78,7 +83,7 @@ from abaqusConstants import COMPLETED
 
 job_name = 'ModalJob'
 if job_name not in mdb.jobs:
-    raise KeyError('当前受管 CAE 中不存在作业: %s' % job_name)
+    raise KeyError('Job not found in managed CAE session: %s' % job_name)
 job = mdb.jobs[job_name]
 result = {
     'job_name': job_name,
@@ -87,9 +92,9 @@ result = {
 }
 ```
 
-状态未完成时报告并停止。后续调用继续传入提交时相同的 `workspace_dir`。
+If status is not yet `COMPLETED`, report status and stop. Keep the same `workspace_dir` passed during submission.
 
-### 9. 后续独立调用：完成后读取频率
+### 9. Subsequent Independent Call: Extract Frequencies After Completion
 
 ```python
 from abaqus import mdb
@@ -122,17 +127,17 @@ else:
         odb.close()
 ```
 
-## 典型结果解读
+## Interpreting Typical Results
 
+```text
+Free-free 3D solid structures normally show ~6 rigid-body modes near 0 Hz.
+Unexpected ~0 Hz mode on a constrained model -> Check BCs, connections, or disconnected parts.
+Inspect mode shapes (U) to classify bending vs. torsion—never infer from mode index order alone.
 ```
-自由—自由三维结构通常出现 6 个接近 0 的刚体模态
-约束模型仍出现非预期的接近 0 频率 → 检查约束、连接和孤立部件
-模态是否弯曲/扭转应查看振型，不能只凭频率排序判断
-```
 
-## 验证清单
+## Verification Checklist
 
-- [ ] 材料密度已定义
-- [ ] 已明确本次是约束模态还是自由—自由模态
-- [ ] FrequencyStep 而非 StaticStep
-- [ ] 已对目标阶次做至少两档网格的频率收敛比较
+- [ ] Material density defined
+- [ ] Constrained vs. free-free modal intent explicitly recorded
+- [ ] `FrequencyStep` used instead of `StaticStep`
+- [ ] Frequencies verified against at least two mesh levels across target modes

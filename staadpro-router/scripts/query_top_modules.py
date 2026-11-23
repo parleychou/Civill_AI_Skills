@@ -1,20 +1,14 @@
 # -*- coding: utf-8 -*-
 """
-List all OpenSTAAD API modules.
+List all OpenSTAAD API modules and function counts.
 
 Usage:
-    python list_top_modules.py
+    python scripts/query_top_modules.py
 """
 
 import os
-import sys
-
 import sqlite3
-
-def connect_db(path):
-    """Connect to SQLite database."""
-    return sqlite3.connect(str(path))
-
+import sys
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -22,6 +16,11 @@ if hasattr(sys.stdout, "reconfigure"):
 DB_PATH = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "references", "openstaad_api.db")
 )
+
+
+def connect_db(path):
+    """Connect to SQLite database."""
+    return sqlite3.connect(str(path))
 
 
 def main():
@@ -36,11 +35,11 @@ def main():
 
     for name, path, desc, n in rows:
         preview = (desc[:1000] + "...") if desc and len(desc) > 1000 else (desc or "")
-        print(f"- {name}  [{path}]  ({n} 函数)")
+        print(f"- {name}  [{path}]  ({n} functions)")
         if preview:
             print(f"  {preview}")
     print()
-    print(f"共 {len(rows)} 个模块。后续命令中模块既可用全名(带引号),也可用方括号里的短名。")
+    print(f"Total: {len(rows)} modules. Use either the full name (quoted) or short name in subsequent queries.")
 
 
 if __name__ == "__main__":

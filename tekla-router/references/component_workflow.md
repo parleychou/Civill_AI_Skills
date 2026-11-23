@@ -1,45 +1,42 @@
-# Tekla 官方组件调用工作流
+# Tekla Official Component & Connection Workflow
 
-用于 Agent 调用当前 Tekla 中已安装的组件。只负责**选组件、传输入、加载参数、插入并验收**；不替代结构节点设计。
+Use this reference when instantiating installed Tekla system or custom components (**Connection**, **Detail**, **Component**, **Seam**). This workflow automates selection, input wiring, attribute loading, insertion, and post-commit acceptance verification—never substituting for structural connection engineering judgment.
 
-## 核心原则
+## Core Principles
 
-创建前必须同时取得：
+Before inserting any component, obtain all three verified inputs:
+1. **Active Release API Docs**: Confirm exact classes, members, and calling sequences via `scripts/query_detail.py`.
+2. **Active Tekla Component Catalog**: Confirm component existence and exact `Name`, `Number`, and `Type`.
+3. **Project Attribute Presets**: Confirm valid attribute file names and internal attribute keys.
 
-1. **当前年度 API 文档**：确认类、成员和调用顺序；
-2. **当前 Tekla 组件目录**：确认组件实际存在及其 `Name / Number / Type`；
-3. **当前项目属性模板**：确认组件参数。
+Never guess component numbers, UI labels, or attribute keys from screenshots or older releases.
 
-禁止凭界面文字、其他版本或历史经验猜编号、类型和属性键。
-
-## 组件体系
+## Component Hierarchy
 
 ```text
 BaseComponent
-├── Connection   主构件 + 次构件，典型：梁柱节点
-├── Detail       主构件 + 参考点，典型：柱脚、端部细部
-├── Component    ComponentInput，典型：通用宏、钢筋组件
-└── Seam         主构件 + 次构件 + 边界，典型：沿边连接
+├── Connection   Primary part + 1..N secondary parts (e.g., beam-column moment/shear connections)
+├── Detail       Primary part + reference point (e.g., column base plates, stiffeners)
+├── Component    ComponentInput (e.g., general macros, rebar detailing tools)
+└── Seam         Primary + secondary + start/end or polygon boundaries (edge connections)
 ```
 
-共同流程：
-
+Shared insertion sequence:
 ```text
-确定 Name/Number → LoadAttributesFromFile → SetAttribute 覆盖
-→ 设置输入与方向 → Insert → CommitChanges → 重新查询验收
+Resolve Name/Number -> LoadAttributesFromFile -> Override via SetAttribute
+  -> Set Inputs & Orientation -> Insert -> CommitChanges -> Re-Query & Inspect Children
 ```
 
-`SetAttribute()` 覆盖属性文件中的同名值。
-
-## 查询当前组件目录
+## Discovering Components in the Active Catalog
 
 ```python
 from Tekla.Structures.Catalogs import CatalogHandler
 
+
 def find_components(query="", component_type=None, limit=50):
     catalog = CatalogHandler()
     if not catalog.GetConnectionStatus():
-        raise RuntimeError("无法连接 Tekla component catalog")
+        raise RuntimeError("Unable to connect to Tekla component catalog")
 
     needle = query.strip().casefold()
     wanted = component_type.strip().upper() if component_type else ""
@@ -66,30 +63,30 @@ def find_components(query="", component_type=None, limit=50):
     return result
 ```
 
-零结果时停止；多结果且会改变建模结果时，列出候选让用户确认。
+Stop on zero matches; present unambiguous candidates to the user if multiple catalog items could alter the structural detail.
 
-## 按目录类型路由
+## Routing by `ComponentItem.Type`
 
-| `ComponentItem.Type` | 模型 API | 必要输入 |
+| `ComponentItem.Type` | Model API Class | Required Inputs |
 |---|---|---|
-| `CONNECTION` | `Model.Connection` | 主构件、一个或多个次构件 |
-| `DETAIL` | `Model.Detail` | 主构件、参考点 |
-| `COMPONENT` | `Model.Component` | `ComponentInput` |
-| `SEAM` | `Model.Seam` | 主次构件、起终点或多边形 |
-| `CUSTOM_PART` | `Model.CustomPart` | 按定义要求 |
+| `CONNECTION` | `Model.Connection` | Primary part + one or more secondary parts |
+| `DETAIL` | `Model.Detail` | Primary part + reference point |
+| `COMPONENT` | `Model.Component` | `ComponentInput` (objects/points/polygons) |
+| `SEAM` | `Model.Seam` | Primary/secondary parts + start/end points or input polygon |
+| `CUSTOM_PART` | `Model.CustomPart` | Per custom part definition |
 
-`UIName` 只用于搜索和展示；创建时使用目录返回的内部 `Name / Number / Type`。
+Use `UIName` only for display/searching—always construct objects using the internal `Name`, `Number`, and `Type`.
 
-## 官方调用范式
+## Official Call Patterns (Illustrative C# Order)
 
-> 下列编号和属性键来自 Tekla 2026 官方示例，只用于说明调用顺序。实际执行必须以当前组件目录和项目模板为准。
+> Component numbers and attribute keys below illustrate API structure from Tekla 2026 examples only; substitute values verified from your project's catalog and presets.
 
-### Connection：梁柱节点
+### `Connection`: Beam-to-Column Joint
 
 ```csharp
 Connection c = new Connection
 {
-    Name = "Test End Plate",
+    Name = "End Plate",
     Number = 144,
     UpVector = new Vector(0, 0, 1000),
     PositionType = PositionTypeEnum.COLLISION_PLANE,
@@ -98,21 +95,18 @@ Connection c = new Connection
 
 c.LoadAttributesFromFile("standard");
 c.SetPrimaryObject(column);
-c.SetSecondaryObject(beam);
+c.SetSecondaryObject(beam);      // Use SetSecondaryObjects() for multiple secondaries
 c.SetAttribute("e1", 10.0);
 c.SetAttribute("e2", 10.0);
 bool ok = c.Insert();
 ```
 
-多个次构件使用 `SetSecondaryObjects()`。
-
-
-### Detail：柱脚或端部细部
+### `Detail`: Column Base or Member End Detail
 
 ```csharp
 Detail d = new Detail
 {
-    Name = "Test End Plate Detail",
+    Name = "End Plate Detail",
     Number = 1002,
     PositionType = PositionTypeEnum.MIDDLE_PLANE,
     AutoDirectionType = AutoDirectionTypeEnum.AUTODIR_DETAIL,
@@ -125,8 +119,7 @@ d.SetReferencePoint(referencePoint);
 bool ok = d.Insert();
 ```
 
-
-### Component：通用组件
+### `Component`: General Macro / Reinforcement
 
 ```csharp
 ComponentInput input = new ComponentInput();
@@ -144,10 +137,7 @@ c.SetAttribute("side_bar_space", 333.0);
 bool ok = c.Insert();
 ```
 
-`ComponentInput` 可包含对象、点或多边形。
-
-
-### Seam：沿边连接
+### `Seam`: Edge-to-Edge Connection
 
 ```csharp
 Seam s = new Seam
@@ -161,63 +151,33 @@ Seam s = new Seam
 s.LoadAttributesFromFile("standard");
 s.SetPrimaryObject(mainPart);
 s.SetSecondaryObject(secondaryPart);
-s.SetInputPositions(startPoint, endPoint);
+s.SetInputPositions(startPoint, endPoint);  // Or SetInputPolygon() for complex seams
 bool ok = s.Insert();
 ```
 
-复杂边界使用 `SetInputPolygon()`。
+## Attribute Preset Governance
 
+- Prefer loading verified project preset files via `component.LoadAttributesFromFile("project_component_preset")`.
+- Only pass verified internal attribute keys to `SetAttribute()` (UI dialog text labels and guessed keys are invalid evidence).
+- When no preset exists and overrides materially change detailing capacity, confirm parameters with the user before modifying the model.
 
-## 属性规则
+## Single-Target Execution Loop & Acceptance
 
-- 优先加载项目中已验证的命名模板：
+Test on one representative joint first before batching:
+1. Query catalog to lock unique component and `Type`.
+2. Instantiate matching API class (`Connection`/`Detail`/`Component`/`Seam`).
+3. Load verified attribute preset (`standard` or project preset).
+4. Wire primary, secondary, reference point, or `ComponentInput`, plus up-vector/positioning.
+5. Check all boolean returns, call `Insert()`, then call `CommitChanges()`.
+6. Re-query the inserted component and inspect child plates, bolts, welds, and cuts:
+   - Confirm non-zero generated child elements, sensible dimensions, flush bearing contact vs required clearances, and valid bolt/weld part associations.
+7. Scale to remaining joints only after passing verification.
 
-  ```python
-  component.LoadAttributesFromFile("project_component_preset")
-  ```
+## Failure Diagnostics & Return Schema
 
-- 只对已确认的内部属性键调用 `SetAttribute()`。
-- 对话框标签、翻译文字和其他组件的字段不能作为属性键证据。
-- 没有模板且参数会改变工程结果时，修改模型前请求确认。
+If insertion or child inspection fails, verify in order: (1) catalog presence, (2) `Type` alignment, (3) valid input object types/locations, (4) `UpVector` & local orientation, (5) preset/attribute keys, (6) rollback of partial objects created in the failing run.
 
-## 最小执行闭环
-
-首次使用某组件时只处理一个目标：
-
-1. 查询目录，确认唯一组件及 `Type`；
-2. 按 `Type` 选择 API 类；
-3. 加载已验证属性模板；
-4. 设置主次构件、参考点、边界或 `ComponentInput`；
-5. 设置方向与定位；
-6. 检查所有布尔返回值；
-7. `Insert()`，成功后 `CommitChanges()`；
-8. 按组件标识重新查询组件及子对象；
-9. 验收通过后才批量执行。
-
-## 验收
-
-`Insert() == true` 只表示 Tekla 接受了对象，不表示节点正确。至少验证：
-
-- 组件类型、编号及输入对象正确；
-- 主次构件、参考点、方向和局部坐标正确；
-- 生成板件、螺栓、焊缝和切割的数量、尺寸及位置正确；
-- 应接触处贴合，应留缝处净距正确；
-- 螺栓和焊缝实际连接了预期对象。
-
-## 失败处理
-
-失败时依次检查：
-
-1. 组件是否存在于当前目录；
-2. `Type` 与 API 类是否一致；
-3. 输入对象和位置是否满足组件要求；
-4. 方向、定位和局部坐标是否正确；
-5. 属性模板及属性键是否有效；
-6. 是否留下部分结果。
-
-不得换名称变体、猜属性键或批量重试。只清理本次操作新增对象。
-
-## 返回给 Agent
+Standard structured return summary:
 
 ```json
 {
@@ -231,5 +191,3 @@ bool ok = s.Insert();
   "warnings": []
 }
 ```
-
-失败时返回失败阶段、错误信息、输入 GUID 和参数摘要，不只返回 `false`。

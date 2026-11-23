@@ -23,7 +23,7 @@ RULES = (
     {"id": 10, "topic": "geometry", "check": "Repeated parts are components. make_unique before editing one instance."},
     {"id": 11, "topic": "geometry", "check": "Do not erase while iterating. Collect the list, then erase_entities."},
     {"id": 12, "topic": "identity", "check": "Return persistent_id. entityID and locals from the previous run do not survive."},
-    {"id": 13, "topic": "identity", "check": "Mark a batch with set_attribute('agent_model', 'batch', name) and erase that mark before rebuilding."},
+    {"id": 13, "topic": "identity", "check": "Mark a batch with set_attribute('cad_bridge', 'batch', name) and erase that mark before rebuilding."},
     {"id": 14, "topic": "display", "check": "Clear an active section plane. Do not park an empty plane far away."},
     {"id": 15, "topic": "display", "check": "page.update stores the current camera. Do not call pages.each(&:update) or assign selected_page."},
     {"id": 16, "topic": "display", "check": "After scenes exist, store rendering, shadow, and tag changes or the next scene switch drops them."},

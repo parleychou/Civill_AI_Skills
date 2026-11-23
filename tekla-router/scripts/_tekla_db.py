@@ -3,8 +3,8 @@
 
 from __future__ import annotations
 
-import re
 import json
+import re
 import sqlite3
 import sys
 import zlib
@@ -48,26 +48,31 @@ def environment_path() -> Path:
 
 
 def connect_db(db_path: Path = DB_PATH) -> sqlite3.Connection:
-    """Open a plain SQLite database."""
-    conn = sqlite3.connect(str(db_path))
+    """Open the SQLite database in read-only mode when supported."""
+    resolved = Path(db_path).resolve()
+    try:
+        conn = sqlite3.connect(resolved.as_uri() + "?mode=ro", uri=True)
+    except Exception:
+        conn = sqlite3.connect(str(resolved))
     conn.row_factory = sqlite3.Row
     return conn
+
 
 def resolve_version(conn: sqlite3.Connection, value: str) -> tuple[int, int]:
     """Resolve a detected Tekla version string such as 2024.0.3 to year + bit."""
     match = re.search(r"(?<!\d)(20\d{2})(?!\d)", str(value))
     if not match:
-        raise ValueError(f"无法从 Tekla 版本信息中解析年份: {value!r}")
+        raise ValueError(f"Could not parse release year from Tekla version: {value!r}")
     year = int(match.group(1))
     row = conn.execute("SELECT year, bit FROM versions WHERE year = ?", (year,)).fetchone()
     if row is None:
         supported = ", ".join(str(item[0]) for item in conn.execute("SELECT year FROM versions ORDER BY year"))
-        raise ValueError(f"数据库不支持 Tekla {year}；可用版本: {supported}")
+        raise ValueError(f"Database does not support Tekla {year}; available versions: {supported}")
     return int(row["year"]), int(row["bit"])
 
 
 def detected_version(value: str | None = None) -> str:
-    """Use an explicit value or the environment cache written by the detector."""
+    """Use an explicit value or the environment cache written by detect_instance.py."""
     if value is not None and str(value).strip():
         return str(value).strip()
     path = environment_path()
@@ -75,16 +80,16 @@ def detected_version(value: str | None = None) -> str:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
         raise ValueError(
-            f"当前任务 workspace 中尚未检测 Tekla 版本（{path}）；"
-            "请先连接 Tekla、运行 scripts/detect_tekla.py，或显式传 --version"
+            f"Tekla version not detected in workspace ({path}); "
+            "connect to Tekla, run scripts/detect_instance.py, or pass --version YEAR"
         ) from exc
     except (OSError, ValueError, TypeError) as exc:
-        raise ValueError(f"Tekla 环境缓存不可读：{path}: {exc}") from exc
+        raise ValueError(f"Unreadable Tekla environment cache {path}: {exc}") from exc
     for key in ("version", "api_year"):
         candidate = data.get(key)
         if candidate is not None and str(candidate).strip():
             return str(candidate)
-    raise ValueError(f"Tekla 环境缓存缺少版本信息：{path}")
+    raise ValueError(f"Tekla environment cache is missing version info: {path}")
 
 
 def resolve_query_version(
@@ -96,27 +101,27 @@ def resolve_query_version(
 def add_version_argument(parser) -> None:
     parser.add_argument(
         "--version",
-        help="Tekla 版本；省略时读取当前任务 workspace 中的 tekla_env.json",
+        help="Tekla release year; defaults to tekla_env.json in the current workspace",
     )
 
 
 def add_directory_arguments(parser, *, include_contains: bool = True) -> None:
     if include_contains:
-        parser.add_argument("--contains", help="只保留名称中包含该文本的目录项")
+        parser.add_argument("--contains", help="Keep only entries whose names contain this substring")
     parser.add_argument(
         "--limit",
         type=int,
         default=DEFAULT_DIRECTORY_LIMIT,
-        help=f"本页最多返回多少项（1-{MAX_DIRECTORY_LIMIT}）",
+        help=f"Maximum entries per page (1-{MAX_DIRECTORY_LIMIT})",
     )
-    parser.add_argument("--offset", type=int, default=0, help="从第几个目录项开始（从 0 计）")
+    parser.add_argument("--offset", type=int, default=0, help="Zero-based starting offset")
 
 
 def directory_window(limit: int, offset: int) -> tuple[int, int]:
     if limit < 1 or limit > MAX_DIRECTORY_LIMIT:
-        raise ValueError(f"--limit 必须在 1-{MAX_DIRECTORY_LIMIT} 之间")
+        raise ValueError(f"--limit must be between 1 and {MAX_DIRECTORY_LIMIT}")
     if offset < 0:
-        raise ValueError("--offset 不能小于 0")
+        raise ValueError("--offset cannot be negative")
     return limit, offset
 
 
@@ -164,7 +169,7 @@ def find_namespace(conn: sqlite3.Connection, version_bit: int, value: str) -> sq
         (key, version_bit),
     ).fetchone()
     if row is None:
-        raise LookupError(f"当前 Tekla 版本中没有命名空间: {value}")
+        raise LookupError(f"Namespace not found in active Tekla version: {value}")
     return row
 
 
@@ -195,10 +200,10 @@ def find_type(conn: sqlite3.Connection, version_bit: int, value: str) -> sqlite3
         (parameter, *TYPE_KINDS, version_bit),
     ).fetchall()
     if not rows:
-        raise LookupError(f"当前 Tekla 版本中没有类型: {value}")
+        raise LookupError(f"Type not found in active Tekla version: {value}")
     if len(rows) > 1:
         choices = "\n".join(f"- {row['symbol_key']}" for row in rows[:20])
-        raise LookupError(f"类型名 {value!r} 不唯一，请使用完整名称:\n{choices}")
+        raise LookupError(f"Ambiguous type name {value!r}; specify full name:\n{choices}")
     return rows[0]
 
 
@@ -206,7 +211,7 @@ def find_container(conn: sqlite3.Connection, version_bit: int, value: str) -> sq
     """Resolve a namespace or type that can own direct child types."""
     raw = value.strip()
     if not raw:
-        raise ValueError("父节点不能为空")
+        raise ValueError("Parent key or name cannot be empty")
 
     placeholders = ",".join("?" for _ in TYPE_KINDS)
     if raw.startswith("N:") or raw.startswith("T:"):
@@ -242,10 +247,10 @@ def find_container(conn: sqlite3.Connection, version_bit: int, value: str) -> sq
         ).fetchall()
 
     if not rows:
-        raise LookupError(f"当前 Tekla 版本中没有命名空间或类型父节点: {value}")
+        raise LookupError(f"Namespace or parent type not found in active Tekla version: {value}")
     if len(rows) > 1:
         choices = "\n".join(f"- {row['symbol_key']}" for row in rows[:20])
-        raise LookupError(f"父节点 {value!r} 不唯一，请使用完整 N:/T: 标识:\n{choices}")
+        raise LookupError(f"Ambiguous parent {value!r}; pass exact N:/T: key:\n{choices}")
     return rows[0]
 
 
@@ -261,15 +266,22 @@ def find_active_symbol(conn: sqlite3.Connection, version_bit: int, symbol_key: s
     ).fetchone()
 
 
-def detail_text(detail_blob: bytes) -> str:
-    return zlib.decompress(detail_blob).decode("utf-8")
+def detail_text(detail_blob: bytes | str | None) -> str:
+    if detail_blob is None:
+        return ""
+    if isinstance(detail_blob, str):
+        return detail_blob
+    try:
+        return zlib.decompress(detail_blob).decode("utf-8")
+    except Exception:
+        return detail_blob.decode("utf-8", errors="ignore")
 
 
-def fts_query(value: str) -> str:
+def fts_tokens(value: str) -> list[str]:
     tokens = re.findall(r"[^\W_]+", value, flags=re.UNICODE)
     if not tokens:
-        raise ValueError("搜索词中没有可检索字符")
-    return " AND ".join(f'"{token.replace(chr(34), chr(34) * 2)}"*' for token in tokens)
+        raise ValueError("Search query contains no searchable characters")
+    return tokens
 
 
 def kind_from_name(value: str | None) -> int | None:
@@ -281,7 +293,7 @@ def kind_from_name(value: str | None) -> int | None:
         if normalized == label:
             return kind
     choices = ", ".join(KIND_LABELS[kind] for kind in MEMBER_KINDS)
-    raise ValueError(f"未知成员类型 {value!r}；可用值: {choices}")
+    raise ValueError(f"Unknown member kind {value!r}; expected one of: {choices}")
 
 
 def type_kind_from_name(value: str) -> int:
@@ -292,7 +304,7 @@ def type_kind_from_name(value: str) -> int:
         if normalized == KIND_LABELS[kind]:
             return kind
     choices = ", ".join(KIND_LABELS[kind] for kind in TYPE_KINDS)
-    raise ValueError(f"未知类型种类 {value!r}；可用值: {choices}")
+    raise ValueError(f"Unknown type kind {value!r}; expected one of: {choices}")
 
 
 def compact_member_signature(type_symbol_key: str, member_symbol_key: str) -> str:
@@ -310,6 +322,6 @@ def run_cli(main) -> int:
     try:
         result = main()
     except (LookupError, ValueError) as exc:
-        print(f"错误: {exc}", file=sys.stderr)
+        print(f"Error: {exc}", file=sys.stderr)
         return 2
     return int(result or 0)

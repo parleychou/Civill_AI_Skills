@@ -14,11 +14,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
-# Ensure local script directory is on sys.path
 SCRIPT_DIR = str(Path(__file__).resolve().parent)
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
-
 
 
 READ_ONLY_SYMBOLS = (
@@ -30,7 +28,7 @@ READ_ONLY_SYMBOLS = (
 
 
 def contract() -> dict[str, Any]:
-    from find_install import SUPPORTED_YEARS
+    from locate_install import SUPPORTED_YEARS
 
     return {
         "status": "ok",
@@ -56,7 +54,7 @@ def _count_objects(model) -> int | None:
 
 
 def probe() -> dict[str, Any]:
-    from session import connect_tekla
+    from tekla_session import connect_tekla
 
     session = connect_tekla()
     model = session.model
@@ -98,9 +96,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"status": "error", "error": str(exc)}, ensure_ascii=False), file=sys.stderr)
         return 2
     print(json.dumps(report, ensure_ascii=False, default=str))
-    if report["status"] != "connected":
-        return 2
-    return 0
+    return 0 if report.get("status") == "connected" else 2
 
 
 if __name__ == "__main__":

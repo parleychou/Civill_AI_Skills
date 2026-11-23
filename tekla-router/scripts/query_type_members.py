@@ -37,7 +37,7 @@ def main() -> None:
         year, bit = resolve_query_version(conn, args.version)
         type_row = find_type(conn, bit, args.type)
         if int(type_row["kind"]) == 5:
-            raise ValueError("enumeration 类型请使用 list_enum_members_details.py")
+            raise ValueError("Use scripts/query_enum_values.py for enumeration types")
         where = """
             s.parent_id = ?
             AND s.kind = ?

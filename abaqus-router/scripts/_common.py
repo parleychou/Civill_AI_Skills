@@ -14,7 +14,7 @@ import _api_docs as docs
 
 
 def connected_abaqus_version() -> str | None:
-    """探测现有 Abaqus 连接，并返回其中的四位版本年份。"""
+    """Probe an active Abaqus connection and return its 4-digit release year."""
     try:
         import abaqus
         state = abaqus.connection_state(probe=True)
@@ -26,7 +26,7 @@ def connected_abaqus_version() -> str | None:
         return None
 
 def configure_version(version: str | None) -> Path:
-    """选择显式版本或当前连接版本的 API 数据库，禁止猜测版本。"""
+    """Select explicit or connected Abaqus API DB without guessing a release year."""
     selected_version = version or connected_abaqus_version()
     if not selected_version:
         supported = ", ".join(

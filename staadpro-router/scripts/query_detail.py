@@ -1,28 +1,21 @@
 # -*- coding: utf-8 -*-
 """
-Get function detail or search functions across all modules.
+Retrieve OpenSTAAD function signatures or search across all modules.
 
 Usage:
-    python get_function_detail.py <module> <function>
-    python get_function_detail.py <function>              # module omitted: match by name
-    python get_function_detail.py --search <keyword>
+    python scripts/query_detail.py <module> <function>
+    python scripts/query_detail.py <function>
+    python scripts/query_detail.py --search <keyword>
 
 Examples:
-    python get_function_detail.py Node GetNodeCount
-    python get_function_detail.py member_geometry AddBeam
-    python get_function_detail.py GetNodeCount
-    python get_function_detail.py --search reaction
+    python scripts/query_detail.py geometry_node GetNodeCount
+    python scripts/query_detail.py CreatePlateThicknessProperty
+    python scripts/query_detail.py --search reaction
 """
 
 import os
-import sys
-
 import sqlite3
-
-def connect_db(path):
-    """Connect to SQLite database."""
-    return sqlite3.connect(str(path))
-
+import sys
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -30,6 +23,11 @@ if hasattr(sys.stdout, "reconfigure"):
 DB_PATH = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "references", "openstaad_api.db")
 )
+
+
+def connect_db(path):
+    """Connect to SQLite database."""
+    return sqlite3.connect(str(path))
 
 
 def get_detail(module: str | None, func: str):
@@ -68,46 +66,37 @@ def search(keyword: str, limit: int = 20):
 
 def format_detail(row) -> str:
     name, category, syntax, purpose, parameters, returns, example, module = row
-    out = []
-    out.append(f"**{module} / {name}**  [{category}]")
-    out.append("")
+    out = [f"**{module} / {name}**  [{category}]", ""]
     if purpose:
-        out.append(f"- purpose: {purpose}")
-        out.append("")
+        out.extend([f"- purpose: {purpose}", ""])
     if syntax:
-        out.append(f"- syntax: {syntax}")
-        out.append("")
+        out.extend([f"- syntax: {syntax}", ""])
     if parameters:
-        out.append("- parameters:")
-        out.append(parameters)
-        out.append("")
+        out.extend(["- parameters:", parameters, ""])
     if returns:
-        out.append("- returns:")
-        out.append(returns)
-        out.append("")
+        out.extend(["- returns:", returns, ""])
     if example:
-        out.append("- example (Python):")
-        out.append(example)
+        out.extend(["- example (Python):", example])
     return "\n".join(out)
 
 
 def main():
     if len(sys.argv) < 2:
-        print("用法:")
-        print("  python get_function_detail.py <module> <function>")
-        print("  python get_function_detail.py <function>")
-        print("  python get_function_detail.py --search <keyword>")
+        print("Usage:")
+        print("  python scripts/query_detail.py <module> <function>")
+        print("  python scripts/query_detail.py <function>")
+        print("  python scripts/query_detail.py --search <keyword>")
         sys.exit(1)
 
     if sys.argv[1] == "--search":
         if len(sys.argv) < 3:
-            print("错误: --search 需要关键词")
+            print("Error: --search requires a keyword")
             sys.exit(1)
         keyword = sys.argv[2]
         rows = search(keyword)
-        print(f"搜索 '{keyword}' 的结果:")
+        print(f"Search results for '{keyword}':")
         if not rows:
-            print("  (未找到)")
+            print("  (No matches found)")
             return
         for fname, mname, purpose in rows:
             preview = (purpose[:80] + "...") if purpose and len(purpose) > 80 else (purpose or "")
@@ -115,7 +104,7 @@ def main():
             if preview:
                 print(f"  {preview}")
         print()
-        print(f"共 {len(rows)} 个匹配，可用 get_function_detail.py <module> <function> 查看详情")
+        print(f"Found {len(rows)} match(es). Inspect with: python scripts/query_detail.py <module> <function>")
         return
 
     if len(sys.argv) >= 3:
@@ -125,8 +114,8 @@ def main():
 
     rows = get_detail(module, func)
     if not rows:
-        print(f"未找到: {module + ' / ' if module else ''}{func}")
-        print(f"提示: 可用 --search {func} 搜索")
+        print(f"Not found: {module + ' / ' if module else ''}{func}")
+        print(f"Hint: run python scripts/query_detail.py --search {func}")
         sys.exit(1)
     for i, row in enumerate(rows):
         if i:
@@ -134,7 +123,7 @@ def main():
         print(format_detail(row))
     if len(rows) > 1:
         print()
-        print(f"(同名函数出现在 {len(rows)} 个模块中，以上全部列出)")
+        print(f"(Matched across {len(rows)} modules; all occurrences printed above)")
 
 
 if __name__ == "__main__":

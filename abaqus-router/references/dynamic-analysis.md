@@ -1,60 +1,56 @@
-# Abaqus 动力分析
+# Abaqus Dynamic Analysis Reference
 
-先根据事件物理选择隐式或显式，不使用固定的“10 ms/100 ms”阈值替代判断。
+Select implicit or explicit integration from the underlying physics—never replace physical judgment with arbitrary duration cutoffs such as "10 ms / 100 ms".
 
-## 过程选择
+## Procedure Selection
 
-| 特征 | 隐式动力 | 显式动力 |
+| Characteristic | Implicit Dynamic | Explicit Dynamic |
 |---|---|---|
-| 平滑、较长时间响应 | 通常适合 | 可能因稳定时间步而昂贵 |
-| 强接触、冲击、严重材料/几何非线性 | 可能难收敛 | 通常更稳健 |
-| 准静态过程 | 可直接求解 | 可用，但必须证明惯性效应足够小 |
-| 高频波传播 | 需解析足够时间/空间尺度 | 常用 |
+| Smooth, longer-duration response | Generally well-suited | Can be costly due to stable time increment |
+| Severe contact, impact, strong geometric/material nonlinearity | Convergence may struggle | Typically more robust |
+| Quasi-static loading | Solvable directly | Viable only with quantitative proof of negligible inertia |
+| High-frequency wave propagation | Requires fine time/spatial resolution | Widely used |
 
-事件持续时间、最小单元尺寸、材料波速、载荷频谱、非线性和输出需求共同决定方案。不能只
-根据用户描述中的“快/慢”选择求解器。
+Event duration, minimum element size, material wave speed, loading frequency content, nonlinearity, and output needs jointly govern solver selection—never pick solely from user phrasing like "fast" vs. "slow".
 
-## 必需规格
+## Required Specification
 
-- 可变形材料必须有与单位制一致的密度。
-- `timePeriod` 是真实事件时长，必须为正数。
-- 明确载荷幅值随时间的变化或初始速度；不能用默认幅值掩盖阶跃冲击。
-- 网格单元库与求解器匹配：Implicit 使用 `STANDARD`，Explicit 使用 `EXPLICIT`。
-- 接触问题同时读取 `contact-analysis.md`。
+- Deformable materials require density consistent with the active unit system.
+- `timePeriod` must be the physical event duration and strictly positive.
+- Explicitly define loading amplitudes over time or initial velocities; avoid default step/instantaneous amplitudes unless impact step loading is intended.
+- Match element library to solver: Implicit uses `STANDARD`, Explicit uses `EXPLICIT`.
+- If contact is active, also consult `contact-analysis.md`.
 
-## 版本化 API 路径
+## Versioned API Paths
 
 - `Model.ImplicitDynamicsStep(name, previous, ...)`
 - `Model.ExplicitDynamicsStep(name, previous, ...)`
 - `Model.Velocity(name, region, velocity1, velocity2, velocity3, omega, axisBegin, axisEnd, ...)`
 
-`Model.Velocity` 是初始预定义场，契约中没有 `createStepName`。不要把 BC/FieldOutputRequest
-的参数迁移到 Velocity。旋转速度不使用时也要按当前版本契约提供 `omega/axisBegin/axisEnd`
-所需值，而不是猜测它们可省略。
+`Model.Velocity` is an initial predefined field and does not accept `createStepName`. Never copy BC or FieldOutputRequest keyword arguments onto `Velocity`. Even when angular velocity is unused, supply all required `omega`/`axisBegin`/`axisEnd` parameters per the exact version contract instead of assuming omission.
 
-## 隐式动力检查
+## Implicit Dynamic Checks
 
-- 根据载荷频率和响应时间尺度设置 `initialInc/minInc/maxInc`，而不是复制静力步参数。
-- 数值阻尼、`application` 和半增量残差控制会影响响应，只在目标明确时设置。
-- `noStop` 不应被用来接受未满足平衡容限的增量。
-- 输出帧必须足以解析目标最高频率；仅有起点和终点不能描述瞬态峰值。
+- Set `initialInc`/`minInc`/`maxInc` from loading frequency content and response time scales rather than copying static-step defaults.
+- Numerical damping, `application`, and half-increment residual tolerance alter dynamic response; set them intentionally.
+- Never use `noStop` to accept unconverged increments.
+- Ensure output frame frequency resolves the highest target response mode; start/end frames alone miss transient peaks.
 
-## 显式动力检查
+## Explicit Dynamic Checks
 
-- 记录稳定时间增量受哪个最小/畸变单元控制。
-- Mass scaling 会改变质量和惯性响应。使用时必须记录策略、增加质量以及验收标准。
-- 准静态显式需要用能量比例证明准静态性，不能仅凭加载速度“看起来很慢”。
-- 不默认把 C3D8R 或任何单元写成万能推荐；按锁死、沙漏、接触和畸变风险选择。
+- Identify which smallest or distorted element governs the stable time increment.
+- Mass scaling alters mass and inertial response: document strategy, added-mass fraction, and explicit acceptance criteria whenever enabled.
+- Quasi-static explicit simulations require quantitative energy ratios proving quasi-static behavior—never judge solely because loading "looks slow".
+- Avoid declaring `C3D8R` or any element universally optimal; weigh locking, hourglass control, contact behavior, and distortion resistance.
 
-## 输出和结果门禁
+## Outputs and Result Gates
 
-常见场输出：`U/S/V/A`；塑性材料按需加 `PEEQ`。显式分析至少应规划历史输出：
+Typical field outputs: `U`, `S`, `V`, `A` (plus `PEEQ` when plastic). Explicit dynamics should plan `MODEL`-scope history outputs:
 
-- `ALLKE`：动能。
-- `ALLIE`：内能。
-- `ETOTAL`：总能量平衡量。
-- `ALLAE`：存在减缩积分/人工控制时用于人工能评估。
-- `ALLWK`：需要核对外功时使用。
+- `ALLKE`: Kinetic energy.
+- `ALLIE`: Internal energy.
+- `ETOTAL`: Total energy balance.
+- `ALLAE`: Artificial strain energy (to audit hourglass/reduced-integration energy).
+- `ALLWK`: External work (when checking work-energy balance).
 
-具体变量是否可用必须由当前过程和 ODB 检查结果确认。结果至少检查求解终态、事件时间
-覆盖、能量平衡、人工能、质量缩放、接触状态和目标响应的时间/网格收敛。
+Verify actual variable availability against the completed ODB. Result gates evaluate terminal state, time coverage, energy drift, artificial energy ratio, mass scaling added mass, contact activity, and temporal/spatial convergence.

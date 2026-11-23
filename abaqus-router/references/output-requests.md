@@ -1,53 +1,48 @@
-# Abaqus 输出请求
+# Abaqus Output Requests Reference
 
-输出请求必须从 `analysis_spec.outputs` 和验收指标反推，避免依赖默认 PRESELECT，也不默认
-使用 ALL。输出不足无法验证，输出过多会显著放大 ODB 和运行时间。
+Derive output requests from `analysis_spec.outputs` and acceptance criteria rather than trusting default `PRESELECT` or dumping `ALL`. Under-requesting blocks verification; over-requesting inflates ODB files and slows I/O.
 
-## Field 与 History
+## Field vs. History Output
 
-| 类型 | 用途 | 典型范围 |
+| Category | Purpose | Typical Scope |
 |---|---|---|
-| Field output | 云图、空间分布、区域极值 | 全模型或有限区域的多个 Frame |
-| History output | 时间/频率序列、能量、监测点 | 指定 Set、Surface、Interaction 或 MODEL |
+| Field Output | Contour maps, spatial fields, region extrema | Full model or targeted sets across sampled frames |
+| History Output | Time/frequency traces, energy balances, probe nodes | Specific Set, Surface, Interaction, or `MODEL` |
 
-版本化入口：
+Versioned API entry points:
 
 - `Model.FieldOutputRequest(name, createStepName, ...)`
 - `Model.HistoryOutputRequest(name, createStepName, ...)`
 
-两者的 `variables/region/frequency/timeInterval/numIntervals` 含义相近但不是任意组合。写入前
-读取当前版本契约，且不要把一个 API 的专用参数搬到另一个 API。
+While parameters such as `variables`, `region`, `frequency`, `timeInterval`, and `numIntervals` share names, valid combinations differ. Read exact version contracts before scripting and never copy parameters blindly across the two APIs.
 
-## 变量按分析规划
+## Planning Variables by Procedure
 
-- 静力：按任务选择 `U/S/RF`；力平衡需要反力证据。
-- 模态：`U` 用于振型；频率读取 Frame 的 `frequency/mode` 元数据，不从描述文本解析。
-- 动力：`U/S/V/A`，塑性时按需加 `PEEQ`。
-- 显式能量：使用 MODEL 范围的 history outputs，例如 `ALLKE/ALLIE/ETOTAL/ALLAE/ALLWK`。
-- 热：`NT/NT11/HFL`，按平衡要求选择反应热流。
-- 接触：按过程支持情况选择 `CSTRESS/CPRESS/CDISP/COPEN/CSLIP`。
+- **Static**: `U`, `S`, `RF` (reaction forces needed for equilibrium checks).
+- **Modal**: `U` for mode shapes; frequencies read from frame `frequency`/`mode` metadata rather than text descriptions.
+- **Dynamic**: `U`, `S`, `V`, `A`, plus `PEEQ` when plastic.
+- **Explicit Energy**: `MODEL`-level history outputs such as `ALLKE`, `ALLIE`, `ETOTAL`, `ALLAE`, `ALLWK`.
+- **Thermal**: `NT`/`NT11`, `HFL`, plus reaction heat fluxes (`RFL`) when checking heat balance.
+- **Contact**: Supported procedure outputs `CSTRESS`/`CPRESS`, `CDISP`/`COPEN`, `CSLIP`.
 
-变量名是否有效取决于过程、单元、材料和输出域。文档中的列表是规划候选，不是存在性
-保证；求解后必须检查 ODB 的实际 `fieldOutputs/historyOutputs`。
+Variable validity depends on procedure, element family, material model, and target domain. Document lists are candidates, not guarantees—verify actual availability in the ODB after completion.
 
-## 频率和文件规模
+## Frequency and Output Volume
 
-- `frequency=1` 表示每个增量写出，不是“平衡设置”。
-- `numIntervals` 控制目标间隔数；动态峰值问题还要考虑输出采样能否解析目标频率。
-- `LAST_INCREMENT` 只适合确实只需要终态的指标。
-- 限定 region、变量和 section point 通常比事后删除 ODB 更安全。
-- 修改已有默认请求前先检查名称和当前变量；不要假定一定叫 `F-Output-1/H-Output-1`。
+- `frequency=1` writes every increment, not an automatic "balanced default".
+- `numIntervals` sets evenly spaced output points; dynamic workflows must resolve the target frequency bandwidth without aliasing peaks.
+- `LAST_INCREMENT` is suitable only when strictly terminal values are needed.
+- Scoping output requests to relevant regions, variables, and section points is safer than manually deleting files later.
+- Check existing default request names before modifying (`F-Output-1`/`H-Output-1` may differ).
 
-## 输出位置与平均
+## Position and Averaging
 
-应力等单元结果要在规格中明确 integration point、centroidal、element-nodal 或 averaged-at-
-nodes。位置和平均方式会改变极值，不能在后处理阶段静默切换。壳/复合材料还要明确
-section point。
+Specify integration-point, centroidal, element-nodal, or averaged-at-nodes output consistently in `analysis_spec`. Position and nodal averaging change peak stresses and must never change silently during post-processing. Specify section points for shells and composites.
 
-## 提交前检查
+## Pre-Submission Checklist
 
-- 输出请求创建在正确 Step，引用的 region 非空。
-- 验收指标所需变量都已请求。
-- 显式能量使用 HistoryOutput，而不是假定一个通用 `ENER` 场变量。
-- 输出间隔覆盖事件关键时刻，不因追求小 ODB 丢失峰值。
-- 预计 ODB 规模与磁盘空间可接受。
+- Requests created in the active step with non-empty target regions.
+- All variables required by acceptance criteria included.
+- Explicit dynamics requests energy via `HistoryOutputRequest` rather than assuming a generic `ENER` field output.
+- Sampling interval captures critical transient instants without losing peaks.
+- Projected ODB size fits available disk storage.

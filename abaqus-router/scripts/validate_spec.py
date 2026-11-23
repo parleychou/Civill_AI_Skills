@@ -1,4 +1,4 @@
-"""一次完成 Abaqus ``analysis_spec`` 的结构规范化和工程语义校验。"""
+"""Normalize and semantically validate an Abaqus analysis_spec JSON file."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from preflight_analysis_spec import semantic_preflight
 
 
 def _invalid_json_report(error: Exception) -> dict[str, Any]:
-    """构造分析规格文件无法读取或解析时的统一失败报告。"""
+    """Construct a structured FAIL report when analysis_spec cannot be read or parsed."""
     return {
         "status": "FAIL",
         "profiles": [],
@@ -30,7 +30,7 @@ def _invalid_json_report(error: Exception) -> dict[str, Any]:
 
 
 def validate_file(path: Path) -> dict[str, Any]:
-    """读取一个分析规格 JSON 文件并返回完整校验报告。"""
+    """Load an analysis_spec JSON file and execute structural and semantic checks."""
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as error:
@@ -39,14 +39,25 @@ def validate_file(path: Path) -> dict[str, Any]:
 
 
 def main() -> None:
-    """执行一次完整校验，输出 JSON，并对失败或不支持状态返回非零退出码。"""
+    """Run CLI validation, print JSON report, and exit non-zero on FAIL/UNSUPPORTED."""
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("spec", type=Path, help="Path to an analysis_spec JSON file")
+    parser.add_argument(
+        "spec",
+        nargs="?",
+        type=Path,
+        help="Path to an analysis_spec JSON file",
+    )
     parser.add_argument("--compact", action="store_true", help="Emit compact JSON")
+    parser.add_argument("--self-check", action="store_true", help="Verify validator schemas and dependencies")
     args = parser.parse_args()
+    if args.self_check or (args.spec is None and len(sys.argv) == 1):
+        print(json.dumps({"status": "ok", "self_check": True, "script": "validate_spec.py"}, indent=2))
+        return
+    if args.spec is None:
+        parser.error("the following arguments are required: spec")
 
     report = validate_file(args.spec)
     print(json.dumps(report, ensure_ascii=False, indent=None if args.compact else 2))

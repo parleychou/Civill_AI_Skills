@@ -57,13 +57,13 @@ JOIN modules parent ON parent.id = om.module_id
 
 
 def set_abaqus_version(version: str | None) -> None:
-    """设置后续查询使用的 Abaqus 版本年份。"""
+    """Set the active Abaqus release year for subsequent API queries."""
     global _current_version
     _current_version = version
 
 
 def _get_db_path() -> Path:
-    """解析当前版本的数据库路径；未指定时选择最高版本的 v6 数据库。"""
+    """Resolve the SQLite DB path for the selected or latest bundled release."""
     if _current_version:
         return _DB_DIR / f"abaqus_api_{_current_version}.db"
     candidates = sorted(_DB_DIR.glob("abaqus_api_*.db"), reverse=True)
@@ -82,12 +82,12 @@ def _get_db_path() -> Path:
 
 
 def get_abaqus_api_db_path() -> Path:
-    """返回当前选中的 Abaqus API 数据库路径。"""
+    """Return the currently selected Abaqus API SQLite DB path."""
     return _get_db_path()
 
 
 def _get_db() -> sqlite3.Connection:
-    """打开 API 数据库并校验其表结构和 schema 版本。"""
+    """Open the bundled SQLite API database read-only and verify expected tables."""
     # connect_db handles plaintext development DBs and encrypted packaged DBs.
     conn = connect_db(_get_db_path())
     conn.row_factory = sqlite3.Row
@@ -116,12 +116,12 @@ def _get_db() -> sqlite3.Connection:
 
 
 def _bounded_limit(limit: int) -> int:
-    """把调用方给出的结果数量限制在安全区间内。"""
+    """Clamp caller-provided result limits within safe bounds."""
     return max(1, min(int(limit), _MAX_LIMIT))
 
 
 def _preview(content: str | None, max_len: int = 500) -> str:
-    """清理文本首尾空白，并生成不超过指定长度的预览。"""
+    """Strip whitespace and format a bounded-length text preview."""
     if not content:
         return ""
     value = content.strip()
@@ -129,7 +129,7 @@ def _preview(content: str | None, max_len: int = 500) -> str:
 
 
 def _canonical(value: str | None) -> str:
-    """统一大小写、空白和空参数后缀，便于宽松比较名称。"""
+    """Normalize casing, whitespace, and trailing parens for lenient comparisons."""
     value = (value or "").strip().casefold()
     value = re.sub(r"\(\s*\.\.\.\s*\)\s*$", "", value)
     value = re.sub(r"\(\s*\)\s*$", "", value)
@@ -137,7 +137,7 @@ def _canonical(value: str | None) -> str:
 
 
 def _purpose_from_content(content: str | None, max_len: int = 220) -> str:
-    """从原始文档正文中提取第一段有效用途说明。"""
+    """Extract the first descriptive purpose paragraph from raw documentation text."""
     if not content:
         return ""
     text = content.replace("\ufb01", "fi").replace("\ufb02", "fl")
@@ -150,12 +150,12 @@ def _purpose_from_content(content: str | None, max_len: int = 220) -> str:
 
 
 def _row_purpose(row: sqlite3.Row, max_len: int = 220) -> str:
-    """优先返回结构化用途字段，缺失时从正文回退提取。"""
+    """Return structured purpose text, falling back to body paragraph extraction."""
     return _preview(row["purpose"], max_len) or _purpose_from_content(row["content"], max_len)
 
 
 def _json_list(value: str | None) -> list[Any]:
-    """把数据库中的 JSON 字符串安全解析为列表，非法值返回空列表。"""
+    """Safely parse a JSON list column, returning an empty list on failure."""
     if not value:
         return []
     try:
@@ -166,7 +166,7 @@ def _json_list(value: str | None) -> list[Any]:
 
 
 def _all_callable_rows() -> list[sqlite3.Row]:
-    """读取当前版本全部可调用契约，并按数据库路径进行进程内缓存。"""
+    """Load all callable rows for the active release with in-process caching."""
     cache_key = str(_get_db_path().resolve())
     cached = _CALLABLE_ROWS_CACHE.get(cache_key)
     if cached is not None:
@@ -183,7 +183,7 @@ def _all_callable_rows() -> list[sqlite3.Row]:
 
 
 def _all_object_member_rows() -> list[sqlite3.Row]:
-    """读取当前版本全部属性和 repository 契约，并进行进程内缓存。"""
+    """Load all object member rows for the active release with in-process caching."""
     cache_key = str(_get_db_path().resolve())
     cached = _OBJECT_MEMBER_ROWS_CACHE.get(cache_key)
     if cached is not None:
@@ -200,7 +200,7 @@ def _all_object_member_rows() -> list[sqlite3.Row]:
 
 
 def _render_arguments(value: str | None) -> list[str]:
-    """把数据库中的参数 JSON 渲染为稳定的 Markdown 文本行。"""
+    """Format structured parameter JSON into Markdown bullet lines."""
     items = _json_list(value)
     if not items:
         return ["None."]
@@ -220,7 +220,7 @@ def _render_method_detail(
     row: sqlite3.Row,
     access_paths: list[str] | None = None,
 ) -> str:
-    """将方法记录渲染为不依赖官方网页布局的稳定契约格式。"""
+    """Render a callable method row into a consistent contract specification."""
     parts = [f"##### {row['syntax']}"]
     if (
         "documented_name" in row.keys()
@@ -254,7 +254,7 @@ def _render_method_detail(
 
 
 def _normalize_call(value: str) -> str:
-    """移除规范调用末尾的空参数标记和全部空白。"""
+    """Normalize canonical symbols by stripping trailing empty parens and whitespace."""
     value = value.strip()
     value = re.sub(r"\(\s*\.\.\.\s*\)\s*$", "", value)
     value = re.sub(r"\(\s*\)\s*$", "", value)
@@ -292,24 +292,7 @@ _GENERIC_ACTIONS = {
     "return",
     "use",
 }
-_CHINESE_INTENT_TERMS = {
-    "三维": "3d",
-    "体积": "volume",
-    "创建": "create",
-    "可变形": "deformable",
-    "实体": "solid",
-    "建立": "create",
-    "拉伸": "extrude",
-    "查询": "query",
-    "矩形": "rectangle",
-    "绘制": "draw",
-    "草图": "sketch",
-    "部件": "part",
-    "属性": "attribute",
-    "仓库": "repository",
-    "模型": "model",
-    "单元": "cells",
-}
+_CHINESE_INTENT_TERMS: dict[str, str] = {}
 _INTENT_ALIASES = {
     "3d": {"3d", "three", "dimensional", "dimensionality", "three_d"},
     "cell": {"cell", "cells"},
@@ -333,7 +316,7 @@ _INTENT_ALIASES = {
 
 
 def _split_search_tokens(value: str | None) -> set[str]:
-    """将中文术语、英文描述和 CamelCase 标识符拆成意图匹配词元。"""
+    """Tokenize natural-language descriptions and CamelCase API symbols for search."""
     text = value or ""
     for chinese, english in _CHINESE_INTENT_TERMS.items():
         text = text.replace(chinese, f" {english} ")
@@ -347,7 +330,7 @@ def _split_search_tokens(value: str | None) -> set[str]:
 
 
 def _intent_groups(query: str) -> list[tuple[str, set[str], bool]]:
-    """把查询词元扩展为“原词、别名集合、是否通用动作”的分组。"""
+    """Expand query tokens into (token, alias_set, is_generic) groups."""
     groups: list[tuple[str, set[str], bool]] = []
     for token in _split_search_tokens(query):
         aliases = set(_INTENT_ALIASES.get(token, {token}))
@@ -356,7 +339,7 @@ def _intent_groups(query: str) -> list[tuple[str, set[str], bool]]:
 
 
 def _field_match(aliases: set[str], tokens: set[str]) -> bool:
-    """判断一组意图别名是否命中目标字段词元。"""
+    """Return True when any alias in a group intersects target field tokens."""
     return bool(aliases & tokens)
 
 
@@ -364,9 +347,10 @@ def _callable_intent_score(
     row: sqlite3.Row,
     groups: list[tuple[str, set[str], bool]],
 ) -> tuple[float, list[str], int]:
-    """计算一个方法变体的意图匹配分数，并返回命中词及有效命中数。
+    """Score a callable variant against intent tokens and return matched terms.
 
-    方法名和接收对象的权重大于普通正文，避免通用动作词把无关 API 排到前面。
+    Method names and receiver objects outrank body prose so generic verbs do not
+    bury target APIs.
     """
     method_tokens = _split_search_tokens(row["name"])
     receiver_tokens = _split_search_tokens(row["receiver_name"])
@@ -383,8 +367,8 @@ def _callable_intent_score(
         if _field_match(aliases, method_tokens):
             token_score = 12.0
         elif _field_match(aliases, receiver_tokens):
-            # 简单接收对象名（如 Cell、Part、Model）是强证据；复合名称也加分，
-            # 但不能仅因包含多个查询词就压过真正的构造方法。
+            # Simple receiver names (Cell, Part, Model) carry strong signal; compound
+            # receivers add weight without overriding true factory constructors.
             token_score = 15.0 if len(receiver_tokens) == 1 and token in receiver_tokens else 10.0
         elif _field_match(aliases, canonical_tokens):
             token_score = 6.0
@@ -411,9 +395,9 @@ def _callable_intent_score(
 
 
 def find_callable_candidates(query: str, limit: int = 5) -> list[dict[str, Any]]:
-    """按操作意图检索真实规范调用，返回供模型判断的 Top-K 候选。
+    """Search canonical calls by operation intent and return top-K candidates.
 
-    本函数不自动替模型选定 API，而是保留接收对象、重载和契约证据。
+    Retains receiver context, overloads, and contract metadata for review.
     """
     clean = query.strip()
     if not clean:
@@ -480,7 +464,7 @@ def _member_intent_score(
     groups: list[tuple[str, set[str], bool]],
     query: str,
 ) -> tuple[float, list[str], int]:
-    """计算对象成员的意图匹配分数，并返回命中词及有效命中数。"""
+    """Score an object member candidate against intent token groups."""
     member_tokens = _split_search_tokens(row["name"])
     owner_tokens = _split_search_tokens(row["object_name"])
     canonical_tokens = _split_search_tokens(row["canonical_member"])
@@ -532,7 +516,7 @@ def find_object_member_candidates(
     query: str,
     limit: int = 5,
 ) -> list[dict[str, Any]]:
-    """按意图检索文档中存在的对象属性和 repository 成员。"""
+    """Search documented object attributes and repositories by intent."""
     clean = query.strip()
     if not clean:
         return []
@@ -584,7 +568,7 @@ def find_object_member_candidates(
 
 
 def get_object_member_contracts(canonical_member: str) -> list[dict[str, Any]]:
-    """返回一个精确 ``Object.member`` 标识对应的结构化成员契约。"""
+    """Return structured contract dictionaries for an exact Object.member symbol."""
     clean = _normalize_call(canonical_member)
     if not clean or "." not in clean:
         return []
@@ -617,7 +601,7 @@ def get_object_member_contracts(canonical_member: str) -> list[dict[str, Any]]:
 
 
 def find_api_candidates(query: str, limit: int = 5) -> list[dict[str, Any]]:
-    """合并排序当前版本中的方法、属性和 repository 候选。"""
+    """Merge and rank method, attribute, and repository candidates."""
     candidates: list[dict[str, Any]] = []
     for callable_candidate in find_callable_candidates(query, limit=limit * 2):
         item = dict(callable_candidate)
@@ -641,7 +625,7 @@ def find_api_candidates(query: str, limit: int = 5) -> list[dict[str, Any]]:
 
 
 def get_object_member_info(canonical_member: str) -> str:
-    """将一个精确 ``Object.member`` 属性或 repository 契约渲染为文本。"""
+    """Render an exact Object.member contract as formatted text."""
     contracts = get_object_member_contracts(canonical_member)
     if not contracts:
         callable_contracts = get_callable_contracts(canonical_member)
@@ -649,12 +633,12 @@ def get_object_member_info(canonical_member: str) -> str:
             canonical_call = callable_contracts[0]["canonical_call"]
             return (
                 f"'{canonical_member}' is a callable method, not an object member. "
-                "Use scripts/get_api_detail.py "
+                "Use scripts/query_api_detail.py "
                 f"--call {canonical_call} for the exact contract."
             )
         return (
             f"Object member '{canonical_member}' not found. Use "
-            'scripts/get_api_detail.py --search-members "object member words".'
+            'scripts/query_api_detail.py --search-members "object member words".'
         )
     contract = contracts[0]
     parts = [f"# {contract['canonical_member']}"]
@@ -670,7 +654,7 @@ def get_object_member_info(canonical_member: str) -> str:
 
 
 def search_abaqus_object_members(query: str, limit: int = 10) -> str:
-    """按对象或成员用途检索属性和 repository，并渲染候选列表。"""
+    """Search object attributes and repositories and format ranked hits."""
     candidates = find_object_member_candidates(query, limit=limit)
     if not candidates:
         return f"No documented Abaqus object members match '{query}'."
@@ -687,13 +671,13 @@ def search_abaqus_object_members(query: str, limit: int = 10) -> str:
             line += f" — {_preview(candidate['description'], 220)}"
         parts.append(line)
     parts.append(
-        "\nNext: call scripts/get_api_detail.py --member Object.member for the exact contract."
+        "\nNext: call scripts/query_api_detail.py --member Object.member for the exact contract."
     )
     return "\n".join(parts)
 
 
 def get_callable_contracts(canonical_call: str) -> list[dict[str, Any]]:
-    """返回一个代码侧规范调用的全部结构化重载契约。"""
+    """Return structured overload contracts for an exact canonical Receiver.method."""
     clean = _normalize_call(canonical_call)
     if not clean or "." not in clean:
         return []
@@ -735,7 +719,7 @@ def get_callable_contracts(canonical_call: str) -> list[dict[str, Any]]:
 
 
 def search_abaqus_callables(query: str, limit: int = 10) -> str:
-    """按操作意图检索 API，只返回真实的 ``Receiver.method`` 标识。"""
+    """Search Abaqus callables by intent and render canonical Receiver.method hits."""
     clean = query.strip()
     if not clean:
         return "Please provide an operation or API intent."
@@ -753,14 +737,14 @@ def search_abaqus_callables(query: str, limit: int = 10) -> str:
             line += f" — {candidate['purpose']}"
         parts.append(line)
     parts.append(
-        "\nNext: call scripts/get_api_detail.py --call Receiver.method for "
+        "\nNext: call scripts/query_api_detail.py --call Receiver.method for "
         "the exact contract. Do not query documentation object names."
     )
     return "\n".join(parts)
 
 
 def get_callable_info(canonical_call: str) -> str:
-    """按代码侧 ``Receiver.method`` 名称渲染精确方法契约。"""
+    """Render detailed overload contracts for a canonical Receiver.method."""
     clean = _normalize_call(canonical_call)
     if not clean or "." not in clean:
         return "Use a canonical call such as Part.BaseShellRevolve."
@@ -787,7 +771,7 @@ def get_callable_info(canonical_call: str) -> str:
                 )
             return (
                 f"Canonical call '{canonical_call}' not found. Use "
-                'scripts/get_api_detail.py --search-calls "operation words".'
+                'scripts/query_api_detail.py --search-calls "operation words".'
             )
 
         # Import-module aliases can point to the same source contract.  Keep

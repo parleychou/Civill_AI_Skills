@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import json
+import sys
 
 from _common import configure_version, docs
 
 
 def main() -> None:
-    """解析命令行查询方式，并输出一个精确契约或一组意图候选。"""
+    """Dispatch exact lookup or intent search for an Abaqus API symbol."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--call", help="Exact code-facing call, e.g. Part.BaseShellRevolve")
     parser.add_argument("--search-calls", help="Find canonical calls by operation intent")
@@ -16,6 +18,7 @@ def main() -> None:
     parser.add_argument("--search-members", help="Find attributes/repositories by intent")
     parser.add_argument("--version", help="Abaqus year, for example 2024 or 2026")
     parser.add_argument("--limit", type=int, default=10)
+    parser.add_argument("--self-check", action="store_true", help="Run offline DB self-check")
     args = parser.parse_args()
 
     selected = sum(
@@ -27,6 +30,10 @@ def main() -> None:
             args.search_members,
         )
     )
+    if args.self_check or (len(sys.argv) == 1 and selected == 0):
+        db_path = configure_version(args.version or "2024")
+        print(json.dumps({"status": "ok", "self_check": True, "script": "query_api_detail.py", "db": db_path.name}, indent=2))
+        return
     if selected != 1:
         parser.error("provide exactly one of --call, --search-calls, --member, or --search-members")
 

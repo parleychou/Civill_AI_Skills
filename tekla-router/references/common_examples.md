@@ -1,58 +1,36 @@
-# Tekla pythonnet 创建与修改执行模式
+# Tekla Open API Pythonnet Creation & Modeling Patterns
 
-本文只在需要创建或修改 Tekla 模型时加载。所有代码都在 `python_executor` 中执行；同一任务后续调用直接复用 `tekla`、`model` 及已导入类型。
+Consult this guide before writing model creation or modification scripts. All snippets run inside the persistent Python runtime reusing `tekla`, `model`, and imported CLR namespaces.
 
-## 建模前置规则
+## Pre-Modeling Rules
 
-### Catalog 与环境值
+### Catalog Values vs API Contracts
+- API documentation describes **how to call** methods; the active local Tekla Catalog defines **which profile/material/bolt strings exist**. Never hardcode or guess profile, steel grade, or bolt standard names.
+- Validate environment catalog items against live Tekla before calling `Insert()`. If a requested profile is absent, query and report valid candidates instead of substituting silently.
 
-- API 文档库说明“怎么调用”，本机 Catalog 说明“当前环境有哪些值”。截面、材质、螺栓等模型值不得从 API 文档、示例或常识猜测。
-- 凡 `Insert()` 使用环境相关取值，执行前先按当前年度 API 文档确认相应 Catalog 类型和成员，再从当前 Tekla 环境取得准确值；不得依赖固定的便捷函数或硬编码名称。
-- 用户要求的值不存在时，查询并列出当前环境的候选，再按用户意图选择并明确告知替换；不要静默采用第一个结果。
+### Return Checks, Batch Commits & Failure Rollback
+- Always inspect boolean returns from `Insert()`, `Modify()`, `Delete()`, and `CommitChanges()`. Stop immediately and roll back if any step returns `False`.
+- Batch all edits in a task before calling `model.CommitChanges()` once—never call `CommitChanges()` inside per-object creation loops. Re-query created entities via `model.SelectModelObject(identifier)` after commit to confirm coordinates, profiles, and materials.
+- Track created objects in order; on mid-batch failure, delete inserted objects in reverse order and commit cleanup cleanly.
 
-### 操作返回值、提交与失败清理
+### Units
+- Geometry coordinates and lengths use **millimeters (`mm`)**; verify non-length properties against active API signatures.
 
-- 检查所有 `Insert()`、`Modify()`、`Delete()` 和 `CommitChanges()` 的布尔返回值；任何一步失败都要停止，不得宣称成功。
-- 将一项任务的改动集中后只提交一次，不要在逐对象循环中调用 `CommitChanges()`。提交后重新查询关键对象，确认数量、标识和修改字段符合任务要求。
-- 记录本次任务成功插入的对象。中途失败时逐个删除这些对象并提交清理；若任务修改既有对象，修改前记录原值，失败时逐项恢复并验证。
+## Profile Selection Priority
 
-### 单位
+All structural members assign sections via `part.Profile.ProfileString`:
 
-Tekla 几何坐标和长度通常使用 mm；其他量仍以当前年度 API 对相应属性的说明为准。
-
-## 截面选择与使用
-
-所有构件最终都通过 `part.Profile.ProfileString` 使用截面。Agent 按以下优先级处理。
-
-### 1. 型钢：优先
-
-- 从当前环境的 Profile Catalog 查询并使用准确名称，如环境中实际存在的 `HEA300`、`IPE300` 或国标型钢名称。
-- 用 `LibraryProfileItem.Select(name)` 校验；不存在就返回候选，不得猜名称。
-- 型钢已包含轮廓和截面属性，Agent 只负责选择，不修改 Catalog。
-
-### 2. 参数化截面字符串：次选
-
-- 用于板厚、宽高等尺寸明确，而 Catalog 没有对应固定型钢的情况。
-- 前缀、参数顺序和分隔符由当前环境决定；不得直接拼接类似 `HI400-200-8-12` 的字符串并假定有效。
-- 应先取得当前环境的 `ParametricProfileItem`，读取 `aProfileItemParameters`，按 `Symbol` 设置 `Value`，再调用 `CreateProfileString()`；最后用 `SelectByProfileName()` 复核。
-
-### 3. 任意截面：不推荐 Agent 创建
-
-- 任意多边形、偏心或多轮廓截面应由人工、专用插件或经审核的导入文件预先写入 Profile Catalog。
-- Agent 只使用已经存在且验证通过的 `ProfileString`；不得在普通建模任务中临时绘制轮廓、修改 Catalog 或导入未知 `.lis`、`.uel` 文件。
-
-统一校验后再赋值：
+1. **Library Standard Profiles (Preferred)**: Validate exact catalog names (e.g., `HEA300`, `IPE300`, `HM300x200`) with `LibraryProfileItem.Select(name)`.
+2. **Parametric Profiles (Secondary)**: Never hand-assemble unverified strings like `HI400-200-8-12`. Populate `ParametricProfileItem.aProfileItemParameters` by `Symbol`, generate via `CreateProfileString()`, and verify with `SelectByProfileName()`.
+3. **Arbitrary User Profiles**: Use only pre-existing validated profiles already present in the project's Profile Catalog.
 
 ```python
 member.Profile.ProfileString = verified_profile_string
 ```
 
-## 创建构件：梁、柱和斜杆
+## Creating Beams, Columns & Braces (`Beam`)
 
-直线梁与直线柱都使用 `Beam`；严格的柱必须通过 `Beam(Beam.BeamTypeEnum.COLUMN)` 创建，因为 `Beam.Type` 只读，而两点构造函数的默认类型是 `BEAM`。
-Tekla 没有独立的 `Brace` 类或枚举值，直线斜杆使用 `Beam.BeamTypeEnum.BEAM`，由两端不同标高的几何表达其斜向布置。
-
-下面的函数以全局坐标一次创建一根水平梁、一根柱和一根斜杆。`beam_profile`、`column_profile`、`brace_profile` 和 `material` 必须来自当前 Tekla Catalog 的查询结果；示例不硬编码环境值。
+Linear beams and columns both instantiate `Beam`. Columns **must** be constructed via `Beam(Beam.BeamTypeEnum.COLUMN)` because `Beam.Type` is read-only (default constructor creates `BEAM`). Diagonal straight braces also use `Beam(Beam.BeamTypeEnum.BEAM)` with differing end elevations.
 
 ```python
 from Tekla.Structures.Catalogs import LibraryProfileItem, ParametricProfileItem
@@ -63,12 +41,12 @@ from Tekla.Structures.Model import Beam, TransformationPlane
 def _required_catalog_value(label: str, value: str) -> str:
     checked = value.strip()
     if not checked:
-        raise ValueError(f"{label} 必须是当前 Tekla Catalog 中已确认的非空值")
+        raise ValueError(f"{label} must be a verified non-empty value from the active Tekla Catalog")
     return checked
 
 
 def _validated_profile_string(label: str, value: str) -> str:
-    """校验并返回当前环境可识别的规范化截面字符串。"""
+    """Verify and return a canonical profile string recognized by the active environment."""
     checked = _required_catalog_value(label, value)
 
     library_item = LibraryProfileItem()
@@ -81,7 +59,7 @@ def _validated_profile_string(label: str, value: str) -> str:
         if canonical:
             return canonical
 
-    raise ValueError(f"{label} {checked!r} 不存在于当前 Tekla Profile Catalog")
+    raise ValueError(f"{label} {checked!r} does not exist in the active Tekla Profile Catalog")
 
 
 def _insert_linear_member(label, name, member_type, start, end, profile, material):
@@ -92,7 +70,7 @@ def _insert_linear_member(label, name, member_type, start, end, profile, materia
     member.Profile.ProfileString = profile
     member.Material.MaterialString = material
     if not member.Insert():
-        raise RuntimeError(f"{label} {name!r} 创建失败：Insert() 返回 False")
+        raise RuntimeError(f"Failed creating {label} {name!r}: Insert() returned False")
     return member
 
 
@@ -106,16 +84,16 @@ def create_beam_column_and_brace(
     brace_profile: str,
     material: str,
 ):
-    """在全局坐标中创建 B1、C1 和 BR1，并在一次提交后重新查询验证。"""
+    """Create B1, C1, and BR1 in global coordinates and verify after single commit."""
     if not model.GetConnectionStatus():
-        raise RuntimeError("Tekla 连接已断开")
+        raise RuntimeError("Tekla connection is not active")
 
     profiles = {
-        "梁": _validated_profile_string("梁截面", beam_profile),
-        "柱": _validated_profile_string("柱截面", column_profile),
-        "斜杆": _validated_profile_string("斜杆截面", brace_profile),
+        "Beam": _validated_profile_string("Beam profile", beam_profile),
+        "Column": _validated_profile_string("Column profile", column_profile),
+        "Brace": _validated_profile_string("Brace profile", brace_profile),
     }
-    checked_material = _required_catalog_value("材质", material)
+    checked_material = _required_catalog_value("Material", material)
     created = []
 
     try:
@@ -123,108 +101,155 @@ def create_beam_column_and_brace(
         previous_plane = handler.GetCurrentTransformationPlane()
         try:
             if not handler.SetCurrentTransformationPlane(TransformationPlane()):
-                raise RuntimeError("切换到全局工作平面失败")
+                raise RuntimeError("Failed switching to global work plane")
 
             specs = [
-                # 水平梁：API 类型为 BEAM。
-                (
-                    "梁", "B1", Beam.BeamTypeEnum.BEAM,
-                    Point(0.0, 0.0, 3000.0),
-                    Point(6000.0, 0.0, 3000.0),
-                    profiles["梁"],
-                ),
-                # 严格柱：必须在构造时指定 COLUMN，不能事后修改只读 Type。
-                (
-                    "柱", "C1", Beam.BeamTypeEnum.COLUMN,
-                    Point(0.0, 0.0, 0.0),
-                    Point(0.0, 0.0, 3000.0),
-                    profiles["柱"],
-                ),
-                # 直线斜杆：API 类型仍为 BEAM，两端 Z 坐标不同。
-                (
-                    "斜杆", "BR1", Beam.BeamTypeEnum.BEAM,
-                    Point(0.0, 0.0, 0.0),
-                    Point(6000.0, 0.0, 3000.0),
-                    profiles["斜杆"],
-                ),
+                ("Beam", "B1", Beam.BeamTypeEnum.BEAM, Point(0.0, 0.0, 3000.0), Point(6000.0, 0.0, 3000.0), profiles["Beam"]),
+                ("Column", "C1", Beam.BeamTypeEnum.COLUMN, Point(0.0, 0.0, 0.0), Point(0.0, 0.0, 3000.0), profiles["Column"]),
+                ("Brace", "BR1", Beam.BeamTypeEnum.BEAM, Point(0.0, 0.0, 0.0), Point(6000.0, 0.0, 3000.0), profiles["Brace"]),
             ]
 
             for label, name, member_type, start, end, profile in specs:
-                member = _insert_linear_member(
-                    label,
-                    name,
-                    member_type,
-                    start,
-                    end,
-                    profile,
-                    checked_material,
-                )
+                member = _insert_linear_member(label, name, member_type, start, end, profile, checked_material)
                 created.append((label, name, member_type, start, end, member))
 
             if not model.CommitChanges():
-                raise RuntimeError("创建梁、柱和斜杆后 CommitChanges() 返回 False")
+                raise RuntimeError("CommitChanges() returned False after inserting members")
 
             verified = {}
             for label, name, member_type, start, end, member in created:
                 reloaded = model.SelectModelObject(member.Identifier)
                 if reloaded is None or not isinstance(reloaded, Beam):
-                    raise RuntimeError(f"{label} {name!r} 提交后无法按 Identifier 重查")
+                    raise RuntimeError(f"Failed reloading {label} {name!r} by Identifier")
                 if reloaded.Type != member_type:
-                    raise RuntimeError(
-                        f"{label} {name!r} 类型验证失败：actual={reloaded.Type}"
-                    )
+                    raise RuntimeError(f"{label} {name!r} type mismatch: actual={reloaded.Type}")
                 if str(reloaded.Name) != name:
-                    raise RuntimeError(
-                        f"{label} {name!r} 名称验证失败：actual={str(reloaded.Name)!r}"
-                    )
+                    raise RuntimeError(f"{label} {name!r} name mismatch: actual={str(reloaded.Name)!r}")
                 if _point_coordinates(reloaded.StartPoint) != _point_coordinates(start):
-                    raise RuntimeError(f"{label} {name!r} 起点验证失败")
+                    raise RuntimeError(f"{label} {name!r} start point mismatch")
                 if _point_coordinates(reloaded.EndPoint) != _point_coordinates(end):
-                    raise RuntimeError(f"{label} {name!r} 终点验证失败")
+                    raise RuntimeError(f"{label} {name!r} end point mismatch")
                 actual_profile = str(reloaded.Profile.ProfileString).strip()
                 if actual_profile.casefold() != profile.casefold():
-                    raise RuntimeError(
-                        f"{label} {name!r} 截面验证失败：actual={actual_profile!r}"
-                    )
+                    raise RuntimeError(f"{label} {name!r} profile mismatch: actual={actual_profile!r}")
                 actual_material = str(reloaded.Material.MaterialString).strip()
                 if actual_material.casefold() != checked_material.casefold():
-                    raise RuntimeError(
-                        f"{label} {name!r} 材质验证失败：actual={actual_material!r}"
-                    )
+                    raise RuntimeError(f"{label} {name!r} material mismatch: actual={actual_material!r}")
                 verified[label] = reloaded
         finally:
             if not handler.SetCurrentTransformationPlane(previous_plane):
-                raise RuntimeError("恢复原工作平面失败")
+                raise RuntimeError("Failed restoring previous work plane")
 
         return verified
     except Exception as task_error:
         cleanup_failures = []
-        for label, name, _member_type, _start, _end, member in reversed(created):
+        for label, name, _mt, _s, _e, member in reversed(created):
             try:
                 if not member.Delete():
-                    cleanup_failures.append(f"{label} {name}: Delete() 返回 False")
+                    cleanup_failures.append(f"{label} {name}: Delete() returned False")
             except Exception as cleanup_error:
                 cleanup_failures.append(f"{label} {name}: {cleanup_error}")
-
         cleanup_commit_ok = bool(model.CommitChanges()) if created else True
         if cleanup_failures or not cleanup_commit_ok:
             raise RuntimeError(
-                f"创建任务失败且清理不完整："
-                f"delete_failures={cleanup_failures}, "
-                f"commit_ok={cleanup_commit_ok}"
+                f"Task failed with incomplete rollback: delete_failures={cleanup_failures}, commit_ok={cleanup_commit_ok}"
             ) from task_error
         raise
 ```
 
-调用时传入前面通过 Catalog 查询得到的实际字符串：
+Use `PolyBeam` for bent/multi-segment braces, and always configure `Position` + verify rendered solid geometry when flange orientation or eccentricity matters.
+
+## Steel Plates (`ContourPlate`)
+
+Use `ContourPlate` + `ContourPoint` vertices for gussets, end plates, base plates, and stiffeners (profile format `"PL<thickness>"`, e.g. `"PL16"`):
 
 ```python
-members = create_beam_column_and_brace(
-    beam_profile=verified_beam_profile,
-    column_profile=verified_column_profile,
-    brace_profile=verified_brace_profile,
-    material=verified_material,
-)
+from Tekla.Structures.Geometry3d import Point
+from Tekla.Structures.Model import Chamfer, ContourPlate, ContourPoint, Position
+
+
+def create_contour_plate(points_xyz, thickness_mm: float, material: str, name: str = "PLATE"):
+    plate = ContourPlate()
+    plate.Name = name
+    plate.Profile.ProfileString = f"PL{thickness_mm:g}"
+    plate.Material.MaterialString = material
+    plate.Position.Depth = Position.DepthEnum.MIDDLE
+    for x, y, z in points_xyz:
+        plate.AddContourPoint(ContourPoint(Point(float(x), float(y), float(z)), Chamfer()))
+    if not plate.Insert():
+        raise RuntimeError(f"Failed creating plate {name!r}: Insert() returned False")
+    return plate
 ```
 
-这里的“斜杆”是结构语义，不是独立的 Open API 类型。若需要折线斜杆，应另外查询并使用 `PolyBeam`；截面朝向、偏心或旋转有要求时，还必须查询并设置 `Position`，提交后通过实体几何验证实际方向。
+## Bolt Arrays (`BoltArray`)
+
+Attach bolt groups connecting `PartToBoltTo` and `PartToBeBolted`:
+
+```python
+from Tekla.Structures.Geometry3d import Point
+from Tekla.Structures.Model import BoltArray, BoltGroup, Position
+
+
+def create_bolt_array(primary_part, secondary_part, first_pt, second_pt, dx_list, dy_list, bolt_size=20.0, standard="8.8XOX"):
+    bolts = BoltArray()
+    bolts.PartToBoltTo = primary_part
+    bolts.PartToBeBolted = secondary_part
+    bolts.FirstPosition = Point(float(first_pt[0]), float(first_pt[1]), float(first_pt[2]))
+    bolts.SecondPosition = Point(float(second_pt[0]), float(second_pt[1]), float(second_pt[2]))
+    bolts.BoltSize = float(bolt_size)
+    bolts.BoltStandard = standard
+    bolts.BoltType = BoltGroup.BoltTypeEnum.BOLT_TYPE_WORKSHOP
+    bolts.Position.Rotation = Position.RotationEnum.TOP
+    for dx in dx_list:
+        bolts.AddBoltDistX(float(dx))
+    for dy in dy_list:
+        bolts.AddBoltDistY(float(dy))
+    if not bolts.Insert():
+        raise RuntimeError("BoltArray Insert() returned False")
+    return bolts
+```
+
+## Welds (`Weld`)
+
+Connect shop assemblies or field splices between primary and secondary parts:
+
+```python
+from Tekla.Structures.Model import Weld
+
+
+def create_shop_weld(main_part, secondary_part, size_above=6.0, size_below=6.0, weld_type=Weld.WeldTypeEnum.WELD_TYPE_FILLET):
+    weld = Weld()
+    weld.MainObject = main_part
+    weld.SecondaryObject = secondary_part
+    weld.TypeAbove = weld_type
+    weld.TypeBelow = weld_type
+    weld.SizeAbove = float(size_above)
+    weld.SizeBelow = float(size_below)
+    weld.AroundWeld = False
+    weld.ShopWeld = True  # True = shop weld, False = site weld
+    if not weld.Insert():
+        raise RuntimeError("Weld Insert() returned False")
+    return weld
+```
+
+## Fittings & Cut Planes (`Fitting` & `CutPlane`)
+
+Trim member ends flush against a skewed or orthogonal plane via `Fitting`:
+
+```python
+from Tekla.Structures.Geometry3d import Point, Vector
+from Tekla.Structures.Model import Fitting, Plane
+
+
+def fit_member_end(part, plane_origin, axis_x=(1000.0, 0.0, 0.0), axis_y=(0.0, 1000.0, 0.0)):
+    fitting = Fitting()
+    fitting.Father = part
+    cut_plane = Plane()
+    cut_plane.Origin = Point(float(plane_origin[0]), float(plane_origin[1]), float(plane_origin[2]))
+    cut_plane.AxisX = Vector(float(axis_x[0]), float(axis_x[1]), float(axis_x[2]))
+    cut_plane.AxisY = Vector(float(axis_y[0]), float(axis_y[1]), float(axis_y[2]))
+    fitting.Plane = cut_plane
+    if not fitting.Insert():
+        raise RuntimeError("Fitting Insert() returned False")
+    return fitting
+```

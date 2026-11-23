@@ -1,70 +1,59 @@
-# Abaqus ODB 结果读取
+# Abaqus ODB Result Extraction
 
-只有 Job 已确认 `COMPLETED` 后才按聊天工作流读取其 ODB。对外部已有 ODB，先记录来源并
-以 `readOnly=True` 打开。始终用 `try/finally` 关闭自己打开的 ODB。
+Only open a workflow ODB after confirming `job.status == COMPLETED`. For existing external ODBs, record provenance first and open with `readOnly=True`. Always close opened ODBs inside `try/finally`.
 
-不要删除 `.lck`。锁存在时报告占用状态，由用户关闭写入进程或确认文件来源；删除锁可能
-破坏正在写入的数据库。
+Never delete `.lck` files. If a lock file exists, report the lock status so the user can close the writing process; removing `.lck` risks corrupting an active database.
 
-## 先检查后提取
+## Inspect Before Extracting
 
-先运行 `scripts/inspect_abaqus.py --odb PATH`，确认：
+First run `python scripts/inspect_model.py --odb PATH` to verify:
 
-- 实际 Step 名和 Frame 数。
-- Frame 的 `frameValue/mode/frequency`。
-- Field output 名、`componentLabels`、`validInvariants` 和 position。
-- History region 名及其 history output。
-- ODB 诊断中的终态、错误和警告。
+- Exact step names and frame counts.
+- Per-frame `frameValue`/`mode`/`frequency`.
+- Field output names, `componentLabels`, `validInvariants`, and `positions`.
+- History region names and available history outputs.
+- Terminal status, analysis errors, and warnings recorded inside the ODB.
 
-只有检查结果中存在的字段、component 或 invariant 才能进入提取脚本。
+Only variables, components, and invariants confirmed present by inspection may appear in extraction scripts.
 
-## Step 与 Frame
+## Steps and Frames
 
-- 终态分析可以选择 `frames[-1]`，但要记录索引和 `frameValue`。
-- 时间历程不能只读取最后一帧。
-- 模态每个 Frame 对应一个模态，读取 `frame.mode` 和 `frame.frequency`；不要解析
-  `frame.description` 文本。
-- 多 Step ODB 不默认使用第一个或最后一个 Step，必须与 `analysis_spec` 对应。
+- Terminal static evaluations typically use `frames[-1]`, recording both frame index and `frameValue`.
+- Time-history evaluations must examine multiple frames across the response interval, never just the last frame.
+- In modal steps each frame represents one eigenmode: read `frame.mode` and `frame.frequency` rather than parsing `frame.description` text.
+- On multi-step ODBs never default blindly to the first or last step—match the step declared in `analysis_spec`.
 
-## FieldOutput 选择
+## FieldOutput Selection
 
-版本化 API：
+Versioned API patterns:
 
-- `FieldOutput.getSubset(...)` 有 region、position、elementType、sectionPoint 等不同重载。
-- `FieldOutput.getScalarField(invariant=...)` 或
-  `FieldOutput.getScalarField(componentLabel=...)` 是不同重载。
+- `FieldOutput.getSubset(...)` provides distinct overloads (`region`, `position`, `elementType`, `sectionPoint`).
+- `FieldOutput.getScalarField(invariant=...)` and `FieldOutput.getScalarField(componentLabel=...)` are separate overloads.
 
-`getSubset(position=ELEMENT_NODAL/CENTROID, readOnly=...)` 可能从积分点外推。如果只做只读
-提取，明确 `readOnly=ON`，并在证据中标记这是外推值。不要把它与原始积分点值混为一谈。
+`getSubset(position=ELEMENT_NODAL/CENTROID, readOnly=...)` may extrapolate from integration points. For read-only extraction pass `readOnly=ON` explicitly and document whether values are extrapolated rather than conflating them with raw integration-point values.
 
-计算 Mises 前先确认 `MISES` 位于 `validInvariants`；读取 `S11` 前确认它位于
-`componentLabels`。复数结果的 scalar field 操作只处理实部，频域结果需要单独定义复数
-处理方式。
+Verify `MISES` in `validInvariants` before computing von Mises stress, and verify `S11` in `componentLabels` before querying components. Complex field scalar operations operate on real components unless harmonic phase processing is explicitly defined.
 
-## 区域、标签与坐标系
+## Regions, Labels, and Coordinate Systems
 
-- 优先使用 ODB 中已存在的 node/element Set，通过 `getSubset(region=...)` 限定区域。
-- 节点/单元标签属于实例；只按 label 匹配可能把不同实例的同号实体混在一起。
-- 向量和张量必须记录全局或局部坐标系。
-- 反力总和要限定真实支座区域；力矩还必须选择参考点，并计入 `r × RF` 和节点 `RM`。
+- Prefer existing ODB node/element sets via `getSubset(region=...)`.
+- Node and element labels belong per instance—matching raw labels alone can collide across instances.
+- Always record whether vectors and tensors are resolved in global or local coordinate systems.
+- Reaction summations must span true support regions; moment summations require a declared reference point combining `r x RF` and nodal `RM`.
 
-## 极值和奇异性
+## Maxima and Singularities
 
-全模型 `max(value.mises)` 只能作为定位线索。固定端尖角、点载荷、接触边缘、裂纹尖端和
-材料突变处的应力可能随网格加密持续增长。报告应同时记录：
+Global `max(value.mises)` locates hotspots only. Re-entrant corners, point loads, contact edges, crack tips, and material discontinuities may diverge monotonically with mesh refinement. Report:
 
-- Step/Frame、实例/区域和节点或单元标签。
-- position、section point、坐标系和平均方式。
-- 原始最大值与排除已知奇异区后的稳健指标。
-- 至少三档网格的原始峰值和稳健指标趋势。
+- Step/frame, instance/region, and node or element label.
+- Position, section point, coordinate system, and averaging scheme.
+- Both raw maximum and a robust metric away from singular vertices.
+- Mesh-convergence trends over at least three mesh levels comparing raw peak vs. robust stress.
 
-## History output
+## History Outputs
 
-History region 名称由模型和求解过程产生，不能猜。先列出 repository，再读取所需变量的
-`data` 序列。显式能量、监测点响应和反力历程应保留时间值，而不是只取数组最大值。
+History region keys are generated by solver/model setup—never guess key strings. Enumerate the `historyRegions` repository before reading `.data` series. Preserve time pairs for explicit energy balances, probe traces, and reaction histories rather than keeping array peaks alone.
 
-## 最小结果证据
+## Minimum Result Provenance
 
-每项最终数值至少携带：ODB 路径、Job、Step、Frame/时间、region、变量、component 或
-invariant、position、坐标系、平均方式和提取方法。需要声称可信/合格时，把这些数据交给
-`scripts/evaluate_result_evidence.py`，不能仅凭脚本执行成功下结论。
+Every reported metric must carry: ODB path, Job name, Step, Frame/time, Region, Variable, Component/Invariant, Position, Coordinate system, Averaging method, and Extractor. Whenever claiming validity or design acceptance, submit extracted evidence to `scripts/evaluate_evidence.py` rather than declaring pass from execution alone.

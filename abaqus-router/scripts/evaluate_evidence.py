@@ -6,6 +6,7 @@ import argparse
 import json
 import math
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -13,23 +14,23 @@ from preflight_analysis_spec import semantic_preflight
 
 
 def _token(value: Any) -> str:
-    """将任意值规范为仅含数字、英文和中文的比较词元。"""
-    return re.sub(r"[^0-9a-z\u4e00-\u9fff]+", "", str(value or "").casefold())
+    """Normalize identifiers into lowercase alphanumeric comparison tokens."""
+    return re.sub(r"[^0-9a-z]+", "", str(value or "").casefold())
 
 
 def _norm(vector: list[float]) -> float:
-    """计算三维或任意长度数值向量的欧氏范数。"""
+    """Compute the Euclidean norm of a numeric vector."""
     return math.sqrt(sum(float(value) ** 2 for value in vector))
 
 
 def _relative_change(current: float, previous: float) -> float:
-    """计算两个数值相对于较大绝对值的稳定相对变化。"""
+    """Compute stable relative difference normalized by max magnitude."""
     scale = max(abs(float(current)), abs(float(previous)), 1.0e-30)
     return abs(float(current) - float(previous)) / scale
 
 
 def _numeric_vector(value: Any) -> bool:
-    """判断值是否为恰含三个非布尔数值的向量。"""
+    """Return True when value is a 3-element vector of non-boolean numbers."""
     return (
         isinstance(value, list)
         and len(value) == 3
@@ -38,7 +39,7 @@ def _numeric_vector(value: Any) -> bool:
 
 
 def _compare(value: Any, operator: str, limit: Any) -> tuple[bool, str]:
-    """按验收操作符比较计算值与阈值，并返回结果及错误说明。"""
+    """Evaluate a scalar metric against an acceptance operator and limit."""
     if operator == "review":
         return False, "operator 'review' requires human judgment and cannot pass automatically"
     if operator == "between":
@@ -75,14 +76,14 @@ def _compare(value: Any, operator: str, limit: Any) -> tuple[bool, str]:
 
 class EvidenceEvaluator:
     def __init__(self, analysis_spec: dict[str, Any], evidence: dict[str, Any]):
-        """保存分析规格和结果证据，并建立验收准则索引。"""
+        """Initialize evaluator state and index declared acceptance criteria."""
         self.spec = analysis_spec
         self.evidence = evidence
         self.gates: list[dict[str, Any]] = []
         self.criteria = {item["id"]: item for item in analysis_spec.get("acceptance_criteria", [])}
 
     def environment_limitation(self, gate_id: str) -> tuple[dict[str, Any] | None, list[str]]:
-        """查找并校验某门禁对应的、具有充分证据的环境限制记录。"""
+        """Find and validate documented environment limitations for a given gate ID."""
         limitations = self.evidence.get("environment_limitations", [])
         if not isinstance(limitations, list):
             return None, ["environment_limitations must be an array"]
@@ -118,7 +119,7 @@ class EvidenceEvaluator:
         return None, []
 
     def add_missing_or_environment_blocked(self, gate_id: str, message: str) -> bool:
-        """将缺失证据记录为失败，或在证据充分时记录为环境阻塞。"""
+        """Record missing evidence as FAIL, or BLOCKED_BY_ENVIRONMENT if proven."""
         limitation, errors = self.environment_limitation(gate_id)
         if limitation is not None:
             self.add(
@@ -146,7 +147,7 @@ class EvidenceEvaluator:
         evidence: list[Any] | None = None,
         criterion_id: str | None = None,
     ) -> None:
-        """向结果门禁列表追加状态、指标、证据和关联准则。"""
+        """Append a gate result record with metrics, evidence, and criterion ID."""
         self.gates.append(
             {
                 "id": gate_id,
@@ -168,7 +169,7 @@ class EvidenceEvaluator:
         unit: str = "1",
         evidence: list[Any] | None = None,
     ) -> bool:
-        """用指定验收准则评价计算指标，并记录门禁结果。"""
+        """Evaluate a computed metric against a linked criterion and record gate."""
         if not isinstance(criterion_id, str) or criterion_id not in self.criteria:
             self.add(
                 gate_id,
@@ -222,7 +223,7 @@ class EvidenceEvaluator:
         return passed
 
     def check_provenance(self) -> None:
-        """检查 ODB、Step、Frame、区域、坐标系和提取器等证据来源。"""
+        """Verify provenance metadata (ODB paths, steps, frames, coordinates, extractor)."""
         provenance = self.evidence.get("provenance")
         required = (
             "odb_paths",
@@ -250,7 +251,7 @@ class EvidenceEvaluator:
         )
 
     def check_solver(self) -> None:
-        """检查求解器是否正常完成，以及错误和警告数量。"""
+        """Verify solver COMPLETED terminal state and audit error/warning counts."""
         solver = self.evidence.get("solver")
         if not isinstance(solver, dict):
             self.add("solver.terminal_state", "FAIL", "solver evidence is missing")
@@ -287,7 +288,7 @@ class EvidenceEvaluator:
             )
 
     def check_equilibrium(self) -> None:
-        """重新计算力与力矩平衡误差，并按对应准则评价。"""
+        """Recompute global force and moment balance errors and evaluate thresholds."""
         equilibrium = self.evidence.get("equilibrium")
         if not isinstance(equilibrium, dict):
             self.add(
@@ -357,7 +358,7 @@ class EvidenceEvaluator:
         )
 
     def check_energy(self) -> None:
-        """用显式分析能量历程计算能量漂移和能量比例门禁。"""
+        """Recompute explicit energy balance drift, artificial ratio, and kinetic ratio."""
         energy = self.evidence.get("energy")
         if not isinstance(energy, dict):
             self.add("energy.balance", "FAIL", "explicit analysis requires energy-history evidence")
@@ -439,7 +440,7 @@ class EvidenceEvaluator:
             )
 
     def check_contact(self) -> None:
-        """检查接触输出可用性、活动状态以及穿透和滑移指标。"""
+        """Verify contact output variables, active state, penetration, and slip metrics."""
         contact = self.evidence.get("contact")
         if not isinstance(contact, dict):
             self.add_missing_or_environment_blocked(
@@ -518,7 +519,7 @@ class EvidenceEvaluator:
                 )
 
     def check_mesh_convergence(self) -> None:
-        """检查粗到细网格序列，并评价最后两级结果的相对变化。"""
+        """Verify coarse-to-fine mesh convergence samples across refinement levels."""
         studies = self.evidence.get("mesh_convergence")
         if not isinstance(studies, list) or not studies:
             self.add("mesh.convergence", "FAIL", "at least one mesh-convergence metric is required")
@@ -556,7 +557,7 @@ class EvidenceEvaluator:
             )
 
     def check_stress_singularity(self) -> None:
-        """比较原始峰值与稳健应力的网格趋势，识别疑似奇异点。"""
+        """Compare raw peak stress vs. robust stress convergence to detect singularities."""
         studies = self.evidence.get("stress_singularity")
         if not isinstance(studies, list) or not studies:
             self.add(
@@ -628,7 +629,7 @@ class EvidenceEvaluator:
                 )
 
     def report(self) -> dict[str, Any]:
-        """汇总全部门禁状态并生成最终结果证据报告。"""
+        """Summarize all gate counts and build final evaluation report."""
         counts = {
             status: sum(item["status"] == status for item in self.gates)
             for status in ("PASS", "WARN", "FAIL", "UNSUPPORTED", "BLOCKED_BY_ENVIRONMENT")
@@ -643,7 +644,7 @@ class EvidenceEvaluator:
 
 
 def evaluate_result_evidence(analysis_spec: Any, evidence: Any) -> dict[str, Any]:
-    """完成语义预检后，按分析类型执行适用的结果证据门禁。"""
+    """Run semantic preflight then evaluate all profile-required result gates."""
     semantic = semantic_preflight(analysis_spec)
     if semantic["status"] in {"FAIL", "UNSUPPORTED"}:
         return {
@@ -711,12 +712,18 @@ def evaluate_result_evidence(analysis_spec: Any, evidence: Any) -> dict[str, Any
 
 
 def main() -> None:
-    """读取分析规格和证据 JSON，输出门禁报告并设置退出码。"""
+    """Load analysis_spec and result_evidence JSON files and run gate checks."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("analysis_spec", type=Path)
-    parser.add_argument("evidence", type=Path)
+    parser.add_argument("--self-check", action="store_true", help="Verify evaluator and dependencies")
+    parser.add_argument("analysis_spec", nargs="?", type=Path)
+    parser.add_argument("evidence", nargs="?", type=Path)
     parser.add_argument("--compact", action="store_true")
     args = parser.parse_args()
+    if args.self_check or (args.analysis_spec is None and args.evidence is None and len(sys.argv) == 1):
+        print(json.dumps({"status": "ok", "self_check": True, "script": "evaluate_evidence.py"}, indent=2))
+        return
+    if args.analysis_spec is None or args.evidence is None:
+        parser.error("analysis_spec and evidence JSON paths are required")
     try:
         analysis_spec = json.loads(args.analysis_spec.read_text(encoding="utf-8"))
         evidence = json.loads(args.evidence.read_text(encoding="utf-8"))

@@ -18,7 +18,7 @@ from pathlib import Path
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 _LOCATOR_SPEC = importlib.util.spec_from_file_location(
-    "_tekla_install_locator", SCRIPT_DIR / "find_install.py"
+    "_tekla_install_locator", SCRIPT_DIR / "locate_install.py"
 )
 if _LOCATOR_SPEC is None or _LOCATOR_SPEC.loader is None:  # pragma: no cover
     raise RuntimeError("The Tekla install locator could not be initialized.")

@@ -1,64 +1,59 @@
-# Abaqus 热传导分析
+# Abaqus Heat Transfer Analysis Reference
 
-热传导分析计算温度与热流，不自动计算热应力。温度引起的应力/变形应使用顺序耦合或
-完全耦合流程，并读取 `coupled-analysis.md`。
+Heat transfer solves for temperature and heat flux only—it does not compute thermal stresses automatically. Thermal stress/deformation requires sequential or fully coupled thermo-mechanical simulation; consult `coupled-analysis.md`.
 
-## 稳态与瞬态
+## Steady-State vs. Transient
 
-- `heat_transfer_steady`：只求平衡温度场；需要导热系数。
-- `heat_transfer_transient`：求温度随时间变化；还需要密度和比热以及真实持续时间。
+- `heat_transfer_steady`: Evaluates equilibrium temperature distribution; requires conductivity.
+- `heat_transfer_transient`: Evaluates time-varying temperature; requires density, specific heat, and physical duration.
 
-不能因为模型最终需要一个温度场就默认稳态；如果热惯性、升温时间或冷却时间影响结论，
-必须使用瞬态。
+Never default to steady-state just because a final temperature field is desired; use transient whenever thermal inertia, heat-up duration, or cool-down time affects engineering conclusions.
 
-## 单位与材料
+## Units and Materials
 
-Abaqus 不做单位换算。必须独立核对：
+Abaqus performs no unit conversions. Independently verify every thermal constant:
 
-- Conductivity：能量 /（时间·长度·温差）。
-- Specific heat：能量 /（质量·温差）。
-- Density：质量 / 长度³。
-- Film coefficient：能量 /（时间·面积·温差）。
-- Surface heat flux：能量 /（时间·面积）。
-- Body heat flux：能量 /（时间·体积）。
+- Conductivity: `energy / (time * length * delta_T)`
+- Specific heat: `energy / (mass * delta_T)`
+- Density: `mass / length^3`
+- Film coefficient: `energy / (time * area * delta_T)`
+- Surface heat flux: `energy / (time * area)`
+- Body heat flux: `energy / (time * volume)`
 
-例如 N-mm-s-tonne 制中 `1 J = 1000 N·mm`。把 J/(kg·K) 换到 N·mm/(tonne·K)
-时必须同时处理能量和质量换算；不要复制来源不明的比热数量级。
+Example (`N-mm-s-tonne`): `1 J = 1000 N*mm`. Converting `J/(kg*K)` to `N*mm/(tonne*K)` adjusts both energy and mass factors—never copy generic magnitudes without checking unit derivations.
 
-版本化 API 路径：
+Versioned API paths:
 
 - `Material.Conductivity(table=...)`
 - `Material.SpecificHeat(table=...)`
 - `Material.Density(table=...)`
 - `Model.HeatTransferStep(name, previous, response=..., ...)`
 
-温度依赖数据的表列顺序必须按当前版本契约核对。
+Always check temperature-dependent column ordering in the current release contract.
 
-## 热边界与载荷
+## Thermal BCs, Loads, and Interactions
 
-- `Model.TemperatureBC`：指定温度，使用 `region`。
-- `Model.SurfaceHeatFlux`：面热流，必需参数含 `region/magnitude`。
-- `Model.BodyHeatFlux`：体积热源，必需参数含 `region/magnitude`。
-- `Model.FilmCondition`：对流换热属于 interaction，必需参数使用 `surface/definition`，
-  不是 `region`。
-- 辐射需同时明确绝对温标、辐射率和环境温度；不能把摄氏温度直接代入绝对温度项。
+- `Model.TemperatureBC`: Prescribed temperature using `region`.
+- `Model.SurfaceHeatFlux`: Surface flux load requiring `region` and `magnitude`.
+- `Model.BodyHeatFlux`: Volumetric heat source requiring `region` and `magnitude`.
+- `Model.FilmCondition`: Convective heat exchange interaction requiring `surface` and `definition` (not `region`).
+- Radiation requires absolute temperature scale (offset `absoluteZero`), emissivity, and ambient sink temperature—never insert degC directly into Stefan-Boltzmann absolute radiation terms.
 
-至少有一个能形成温差或热输入/输出的条件。只有统一初始温度且没有热边界/热源的模型虽
-可能运行，但没有目标热过程。
+At least one thermal driver (temperature gradient, boundary, flux, or film/radiation condition) must exist. A uniform initial temperature without sources or BCs solves trivially without modeling heat transfer.
 
-## 分析步与网格
+## Step and Mesh Requirements
 
-- 稳态 `response=STEADY_STATE`；`timePeriod` 不解释为真实升温时间。
-- 瞬态 `timePeriod` 为真实时长，并根据允许温度变化设置增量控制和 `deltmx`。
-- 热传导使用 DC*/DS* 热单元；不能把结构 C3D* 单元直接用于纯热步骤。
-- 对薄壁、接触热阻、局部热源和大梯度区域做针对性网格加密。
+- Steady state (`response=STEADY_STATE`): `timePeriod` does not denote physical heat-up duration.
+- Transient: `timePeriod` is physical time; set incrementation bounds and max temperature change per increment (`deltmx`).
+- Assign thermal element families (`DC*`/`DS*`)—never use pure structural `C3D*` elements in a heat-transfer step.
+- Refine mesh locally across thin sections, contact thermal resistance gaps, concentrated heat sources, and steep thermal gradients.
 
-## 输出与验收
+## Outputs and Acceptance
 
-常用输出包括 `NT/NT11`（节点温度）、`HFL`（热流）和适用时的 `RFL`。完成后：
+Typical outputs: `NT`/`NT11` (nodal temperatures), `HFL` (heat flux), plus reaction flux `RFL` where energy balance applies. After completion:
 
-1. 先检查 ODB 实际字段和 position。
-2. 稳态核对热量输入与输出平衡。
-3. 瞬态核对能量、时间步与温度历程。
-4. 用至少两档网格比较目标温度或热流；边角热流峰值可能有奇异性。
-5. 与解析解、试验或有来源的工程限值比较，而不是仅凭温度云图颜色。
+1. Verify actual ODB fields and `position`.
+2. For steady state, confirm global heat input vs. output balance.
+3. For transient runs, audit energy balance, time steps, and temperature histories.
+4. Compare target temperatures/fluxes across at least two mesh densities; watch for corner flux singularities.
+5. Benchmark against analytical solutions, experiments, or sourced engineering limits rather than color contour plots alone.

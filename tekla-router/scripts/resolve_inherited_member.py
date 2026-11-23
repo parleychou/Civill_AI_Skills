@@ -42,7 +42,7 @@ def main() -> None:
         year, bit = resolve_query_version(conn, args.version)
         start_type = find_type(conn, bit, args.type)
         if int(start_type["kind"]) == 5:
-            raise ValueError("enumeration 类型请使用 list_enum_members_details.py")
+            raise ValueError("Use scripts/query_enum_values.py for enumeration types")
 
         relation_rows = conn.execute(
             """
@@ -118,8 +118,8 @@ def main() -> None:
             keys = [item[1][2][-1] for item in searched[:20]]
             suffix = " ..." if len(searched) > 20 else ""
             raise LookupError(
-                f"Tekla {year} 中未找到 {KIND_LABELS[member_kind]} {args.member!r}；"
-                f"已检查 {len(searched)} 个可达类型: {' -> '.join(keys)}{suffix}"
+                f"{KIND_LABELS[member_kind]} {args.member!r} not found in Tekla {year}; "
+                f"checked {len(searched)} reachable types: {' -> '.join(keys)}{suffix}"
             )
     finally:
         conn.close()

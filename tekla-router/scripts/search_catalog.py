@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Search API documentation but return compact directory candidates only."""
+"""Search Tekla API documentation in read-only SQLite mode and return compact directory candidates."""
 
 import argparse
 
@@ -9,7 +9,7 @@ from _tekla_db import (
     add_version_argument,
     connect_db,
     directory_window,
-    fts_query,
+    fts_tokens,
     print_directory_meta,
     resolve_query_version,
     run_cli,
@@ -24,28 +24,46 @@ def main() -> None:
     parser.set_defaults(limit=10)
     args = parser.parse_args()
     limit, offset = directory_window(args.limit, args.offset)
+    tokens = fts_tokens(args.query)
 
     conn = connect_db()
     try:
         year, bit = resolve_query_version(conn, args.version)
+        token_clauses = " AND ".join(
+            "(s.name LIKE ? OR s.symbol_key LIKE ? OR coalesce(r.summary, '') LIKE ?)"
+            for _ in tokens
+        )
+        token_params = []
+        for t in tokens:
+            pat = f"%{t}%"
+            token_params.extend([pat, pat, pat])
+
+        query_lower = args.query.strip().lower()
         matches = conn.execute(
-            """
+            f"""
             SELECT s.id, s.parent_id, s.kind, s.name, s.symbol_key,
                    parent.symbol_key AS parent_key,
-                   bm25(api_fts, 8.0, 5.0, 2.0, 1.0) AS rank
-            FROM api_fts
-            JOIN revisions r ON r.id = api_fts.rowid
-            JOIN symbols s ON s.id = r.symbol_id
+                   CASE
+                       WHEN lower(s.name) = ? THEN 0
+                       WHEN lower(s.name) LIKE ? THEN 1
+                       WHEN lower(s.symbol_key) LIKE ? THEN 2
+                       ELSE 3
+                   END AS rank
+            FROM symbols s
+            JOIN revisions r ON r.symbol_id = s.id
             LEFT JOIN symbols parent ON parent.id = s.parent_id
-            WHERE api_fts MATCH ? AND (r.version_mask & ?) != 0
-            ORDER BY rank, s.symbol_key
+            WHERE (r.version_mask & ?) != 0 AND {token_clauses}
+            ORDER BY rank, length(s.name), s.symbol_key
             """,
-            (fts_query(args.query), bit),
+            (query_lower, f"{query_lower}%", f"%{query_lower}%", bit, *token_params),
         ).fetchall()
 
         active_group_counts = {
-            (int(row["parent_id"]) if row["parent_id"] is not None else None, int(row["kind"]), row["name"].casefold()):
-            int(row["candidate_count"])
+            (
+                int(row["parent_id"]) if row["parent_id"] is not None else None,
+                int(row["kind"]),
+                row["name"].casefold(),
+            ): int(row["candidate_count"])
             for row in conn.execute(
                 """
                 SELECT s.parent_id, s.kind, s.name, count(*) AS candidate_count
@@ -88,14 +106,9 @@ def main() -> None:
         count = int(row["candidate_count"])
         parent = f" parent={row['parent_key']}" if row["parent_key"] else ""
         if count == 1:
-            print(
-                f"- {row['name']} ({KIND_LABELS[kind]})"
-                f" [{row['symbol_key']}]{parent}"
-            )
+            print(f"- {row['name']} ({KIND_LABELS[kind]}) [{row['symbol_key']}]{parent}")
         else:
-            print(
-                f"- {row['name']} ({KIND_LABELS[kind]}, overloads={count}){parent}"
-            )
+            print(f"- {row['name']} ({KIND_LABELS[kind]}, overloads={count}){parent}")
 
 
 if __name__ == "__main__":

@@ -17,10 +17,10 @@ SKILL_DIR = SCRIPT_DIR.parent
 DB_PATH = SKILL_DIR / "references" / "tekla_api.db"
 
 _DETECT_SPEC = importlib.util.spec_from_file_location(
-    "_detect_tekla", SCRIPT_DIR / "detect_tekla.py"
+    "_tekla_detect_instance", SCRIPT_DIR / "detect_instance.py"
 )
 if _DETECT_SPEC is None or _DETECT_SPEC.loader is None:  # pragma: no cover
-    raise RuntimeError("无法加载 Tekla 检测模块")
+    raise RuntimeError("Could not load Tekla instance detection module")
 _detect_module = importlib.util.module_from_spec(_DETECT_SPEC)
 sys.modules.setdefault(_DETECT_SPEC.name, _detect_module)
 _DETECT_SPEC.loader.exec_module(_detect_module)
@@ -62,17 +62,11 @@ def detect_tekla(*, force: bool = False, bin_path: str | None = None) -> dict:
 
 
 def _connect_db() -> sqlite3.Connection:
+    resolved = DB_PATH.resolve()
     try:
-        import sqlite3
-
-def connect_db(path):
-    """Connect to SQLite database."""
-    return sqlite3.connect(str(path))
-
-    except ImportError:
-        uri = DB_PATH.resolve().as_uri() + "?mode=ro"
-        return sqlite3.connect(uri, uri=True)
-    return connect_db(DB_PATH)
+        return sqlite3.connect(resolved.as_uri() + "?mode=ro", uri=True)
+    except Exception:
+        return sqlite3.connect(str(resolved))
 
 
 def supported_years() -> tuple[int, ...]:
@@ -110,8 +104,8 @@ def load_assemblies(bin_dir: str) -> dict[str, str]:
     normalized = _normal(bin_dir)
     if _LOADED_BIN is not None and _normal(_LOADED_BIN) != normalized:
         raise RuntimeError(
-            "当前 work 线程已经加载另一版 Tekla CLR 程序集，.NET 程序集无法在进程内卸载。"
-            "请在只运行目标 Tekla 版本后新建一个任务，再连接。"
+            "This worker already loaded a different Tekla CLR version; .NET assemblies cannot be unloaded in-process. "
+            "Leave only the target Tekla release running and retry in a fresh task."
         )
     directories = _configure_search_paths(bin_dir)
 
@@ -121,27 +115,24 @@ def load_assemblies(bin_dir: str) -> dict[str, str]:
         try:
             load("netfx")
         except RuntimeError as exc:
-            # pythonnet reports this when another module has already initialized CLR.
             if "already" not in str(exc).lower() and "initialized" not in str(exc).lower():
                 raise
         import clr
     except Exception as exc:
-        raise RuntimeError(f"无法初始化 pythonnet/.NET Framework：{exc}") from exc
+        raise RuntimeError(f"Could not initialize pythonnet/.NET Framework: {exc}") from exc
 
     for name in ASSEMBLIES:
         if name in _LOADED_ASSEMBLIES:
             continue
         path = next((folder / name for folder in directories if (folder / name).is_file()), None)
         if path is None:
-            # Model and base Structures are detector requirements. Other API areas are
-            # optional in customized installations and should not block model access.
             if name in ("Tekla.Structures.dll", "Tekla.Structures.Model.dll"):
-                raise RuntimeError(f"Tekla 安装缺少必需程序集：{name}")
+                raise RuntimeError(f"Tekla installation is missing required assembly: {name}")
             continue
         try:
             clr.AddReference(str(path))
         except Exception as exc:
-            raise RuntimeError(f"加载 Tekla 程序集失败：{path}: {exc}") from exc
+            raise RuntimeError(f"Failed to load Tekla assembly {path}: {exc}") from exc
         _LOADED_ASSEMBLIES[name] = str(path)
 
     _LOADED_BIN = str(Path(bin_dir).resolve())
@@ -151,7 +142,7 @@ def load_assemblies(bin_dir: str) -> dict[str, str]:
 def _program_year(version: str) -> int:
     match = re.search(r"(?<!\d)(20\d{2})(?!\d)", version)
     if not match:
-        raise RuntimeError(f"无法从 Tekla 返回值解析年度版本：{version!r}")
+        raise RuntimeError(f"Could not parse release year from Tekla version string: {version!r}")
     return int(match.group(1))
 
 
@@ -164,24 +155,24 @@ def connect_tekla(*, force_detect: bool = False, bin_path: str | None = None) ->
         from Tekla.Structures import TeklaStructuresInfo
         from Tekla.Structures.Model import Model
     except Exception as exc:
-        raise RuntimeError(f"Tekla 命名空间导入失败：{exc}") from exc
+        raise RuntimeError(f"Failed to import Tekla namespaces: {exc}") from exc
 
     model = Model()
     if not model.GetConnectionStatus():
-        raise RuntimeError("无法连接 Tekla：请确认 Tekla 已运行且模型已经打开")
+        raise RuntimeError("Could not connect to Tekla: ensure Tekla Structures is running with an open model.")
 
     program_version = str(TeklaStructuresInfo.GetCurrentProgramVersion())
     api_year = _program_year(program_version)
     years = supported_years()
     if api_year not in years:
         available = ", ".join(map(str, years))
-        raise RuntimeError(f"API 文档库不支持 Tekla {api_year}；可用版本：{available}")
+        raise RuntimeError(f"API database does not support Tekla {api_year}; available versions: {available}")
 
     detected_year = environment.get("api_year")
     if detected_year is not None and int(detected_year) != api_year:
         raise RuntimeError(
-            f"程序集路径年份 {detected_year} 与已连接实例 {program_version} 不一致；"
-            "请关闭其他 Tekla 版本并在新任务中重试"
+            f"Assembly path year ({detected_year}) does not match connected instance ({program_version}); "
+            "close other Tekla releases and retry in a new task."
         )
 
     environment["version"] = program_version
@@ -193,4 +184,21 @@ def connect_tekla(*, force_detect: bool = False, bin_path: str | None = None) ->
         program_version=program_version,
         api_year=api_year,
         loaded_assemblies=tuple(assemblies),
+    )
+
+
+if __name__ == "__main__":
+    import json
+
+    print(
+        json.dumps(
+            {
+                "status": "ok",
+                "self_check": True,
+                "module": "tekla_runtime",
+                "supported_years": list(supported_years()),
+                "db_exists": DB_PATH.is_file(),
+            },
+            indent=2,
+        )
     )

@@ -14,13 +14,13 @@ _SAFE_JOB_NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
 def build_kernel_code(request: dict[str, Any]) -> str:
-    """把检查请求注入 Abaqus 端内核脚本，生成一次可执行代码。"""
+    """Inject inspection_request into the read-only Abaqus kernel script."""
     kernel = KERNEL_PATH.read_text(encoding="utf-8")
     return f"inspection_request = {request!r}\n{kernel}"
 
 
 def build_request(args: argparse.Namespace) -> dict[str, Any]:
-    """校验命令行参数，并构造传给 Abaqus 内核的只读检查请求。"""
+    """Validate CLI arguments and build the inspection request dictionary."""
     workspace = args.workspace_dir.resolve()
     if args.job and not _SAFE_JOB_NAME.fullmatch(args.job):
         raise ValueError("job name may contain only letters, digits, dot, underscore, and hyphen")
@@ -39,7 +39,7 @@ def build_request(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def main() -> None:
-    """执行模型、Job 或 ODB 的一次只读检查并输出 JSON 结果。"""
+    """Execute one read-only inspection against an active Abaqus session and print JSON."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", help="Model name to inspect; omitted lists model names")
     parser.add_argument("--job", help="Job name to inspect; omitted lists job names")
@@ -50,6 +50,10 @@ def main() -> None:
     parser.add_argument("--max-items", type=int, default=200)
     parser.add_argument("--max-log-lines", type=int, default=40)
     parser.add_argument("--timeout", type=float, default=120.0)
+    parser.add_argument("--self-check", action="store_true", help="Verify offline kernel availability")
+    if "--self-check" in sys.argv[1:] or len(sys.argv) == 1:
+        print(json.dumps({"status": "ok", "self_check": True, "script": "inspect_model.py", "kernel_exists": KERNEL_PATH.is_file()}, indent=2))
+        return
     args = parser.parse_args()
     try:
         request = build_request(args)
@@ -64,10 +68,7 @@ def main() -> None:
             workspace_dir=request["workspace_dir"],
         )
     except Exception as e:
-        response = {"ok": False, "error": f"Abaqus not connected: {e}", "request": request},
-        timeout=args.timeout,
-        workspace_dir=request["workspace_dir"],
-    )
+        response = {"ok": False, "error": f"Abaqus not connected: {e}", "request": request}
     print(json.dumps(response, ensure_ascii=False, default=str, indent=2))
     if not response.get("ok"):
         raise SystemExit(2)

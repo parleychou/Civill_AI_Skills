@@ -9,6 +9,8 @@ code.
 from __future__ import annotations
 
 import argparse
+import json
+import sys
 import re
 from typing import Any
 
@@ -16,7 +18,7 @@ from _common import configure_version, docs
 
 
 def _compact(value: str, limit: int = 220) -> str:
-    """压缩连续空白，并按字符上限截断说明文本。"""
+    """Collapse whitespace and bound summary text length."""
     text = re.sub(r"\s+", " ", value or "").strip()
     if len(text) <= limit:
         return text
@@ -24,7 +26,7 @@ def _compact(value: str, limit: int = 220) -> str:
 
 
 def _argument_lines(items: list[Any], *, descriptions: bool) -> list[str]:
-    """把参数契约转换为 Markdown 列表，可选择是否携带参数说明。"""
+    """Render parameter definitions into Markdown bullets."""
     if not items:
         return ["- None"]
     lines: list[str] = []
@@ -44,7 +46,7 @@ def _argument_lines(items: list[Any], *, descriptions: bool) -> list[str]:
 
 
 def _render_contracts(canonical_call: str) -> list[str]:
-    """渲染指定规范调用的全部重载契约，避免遗漏有效签名。"""
+    """Render all overload contracts for an exact canonical call."""
     contracts = docs.get_callable_contracts(canonical_call)
     if not contracts:
         return ["- No exact contract found in the selected version database."]
@@ -71,7 +73,7 @@ def _render_contracts(canonical_call: str) -> list[str]:
 
 
 def _render_member_contract(canonical_member: str) -> list[str]:
-    """渲染一个属性或 repository 成员的类型、说明和访问路径。"""
+    """Render type, description, and access paths for an object member."""
     contracts = docs.get_object_member_contracts(canonical_member)
     if not contracts:
         return ["- No exact object-member contract found in the selected database."]
@@ -88,7 +90,7 @@ def _render_member_contract(canonical_member: str) -> list[str]:
 
 
 def _render_hint(hint: str, candidate_limit: int) -> list[str]:
-    """验证规范 API 符号；未命中时返回有证据的替代候选。"""
+    """Verify a canonical API symbol or suggest grounded alternatives."""
     contracts = docs.get_callable_contracts(hint)
     if contracts:
         lines = [f"### VERIFIED hint: `{contracts[0]['canonical_call']}`"]
@@ -121,7 +123,7 @@ def _render_hint(hint: str, candidate_limit: int) -> list[str]:
 
 
 def _render_need(need: str, candidate_limit: int) -> list[str]:
-    """检索并渲染一个操作需求的候选、状态及精确契约。"""
+    """Search one operational need and format top candidates with contracts."""
     candidates = docs.find_api_candidates(need, limit=candidate_limit)
     lines = [f"### Need: {need}"]
     if not candidates:
@@ -161,7 +163,7 @@ def _render_need(need: str, candidate_limit: int) -> list[str]:
 
 
 def main() -> None:
-    """按版本批量检索 needs 和 hints，并输出可供编写脚本的证据包。"""
+    """Fetch a release-pinned bundle of API contracts for needs and hints."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--need",
@@ -182,6 +184,7 @@ def main() -> None:
         ),
     )
     parser.add_argument("--version", help="Abaqus year, for example 2024")
+    parser.add_argument("--self-check", action="store_true", help="Run offline DB self-check")
     parser.add_argument(
         "--limit",
         type=int,
@@ -189,6 +192,10 @@ def main() -> None:
         help="Top-K real candidates returned for each need (default: 3)",
     )
     args = parser.parse_args()
+    if args.self_check or (len(sys.argv) == 1 and not args.need and not args.hint):
+        db_path = configure_version(args.version or "2024")
+        print(json.dumps({"status": "ok", "self_check": True, "script": "query_api_bundle.py", "db": db_path.name}, indent=2))
+        return
     if not args.need and not args.hint:
         parser.error("provide at least one --need or --hint")
 
@@ -228,7 +235,7 @@ def main() -> None:
             ),
             "- Include result and diagnostic APIs as hints or needs before using them.",
             (
-                "- For an UNRESOLVED operation, run one precise get_api_detail.py "
+                "- For an UNRESOLVED operation, run one precise query_api_detail.py "
                 "--search-calls or --search-members query according to the intended "
                 "code shape. If it returns no canonical candidate, stop without "
                 "executing the unresolved operation."

@@ -1,33 +1,33 @@
-# Abaqus 静力分析完整工作流
+# Abaqus Static Analysis Complete Workflow
 
-## 流程总览
+## Workflow Overview
 
+```text
+1. Geometry -> 2. Material + Section -> 3. Assembly -> 4. Step -> 5. BCs + Loads -> 6. Mesh -> 7. Submit & Return -> 8. Check Status -> 9. Post-Process
 ```
-1. 几何建模 → 2. 材料+截面 → 3. 装配 → 4. 分析步 → 5. BC+荷载 → 6. 网格 → 7. 提交并返回 → 8. 查询状态 → 9. 后处理
-```
 
-## 步骤详解
+## Step-by-Step Guide
 
-### 1. 几何建模
+### 1. Geometry Modeling
 
 ```python
 from abaqus import mdb
 from abaqusConstants import *
 
-model_name = 'FEA-Static-Example'
-job_name = 'FEA-Static-Job'
+model_name = 'Static-Example'
+job_name = 'Static-Job'
 if model_name in mdb.models or job_name in mdb.jobs:
-    raise ValueError('示例模型或作业已存在，拒绝覆盖')
+    raise ValueError('Example model or job already exists; refusing to overwrite')
 
 model = mdb.Model(name=model_name)
 
-# 方式A：在Abaqus中创建
+# Method A: Create inside Abaqus
 sketch = model.ConstrainedSketch(name='BeamProfile', sheetSize=200.0)
 sketch.rectangle(point1=(0.0, 0.0), point2=(10.0, 10.0))
 part = model.Part(name='Block', dimensionality=THREE_D, type=DEFORMABLE_BODY)
 part.BaseSolidExtrude(sketch=sketch, depth=100.0)
 
-# 拉伸方向为 Z；创建与实体截面、固定端和受压端匹配的区域。
+# Extruded along Z; create matching sets/surfaces for section, fixed end, and loaded face.
 tol = 1.0e-6
 part.Set(cells=part.cells, name='AllCells')
 fixed_faces = part.faces.getByBoundingBox(
@@ -39,74 +39,92 @@ loaded_faces = part.faces.getByBoundingBox(
     xMax=10.0 + tol, yMax=10.0 + tol, zMax=100.0 + tol,
 )
 if len(fixed_faces) != 1 or len(loaded_faces) != 1:
-    raise ValueError('端面选取失败')
+    raise ValueError('End face selection failed')
 part.Set(faces=fixed_faces, name='FixedEnd')
 part.Surface(side1Faces=loaded_faces, name='LoadSurface')
 
-# 方式B：导入CAD（如有step/iges文件）
+# Method B: Import CAD (STEP/IGES)
 # geometry = mdb.openStep(fileName=r'D:\model.step', scale=1.0)
 # part = model.PartFromGeometryFile(
 #     name='Imported', geometryFile=geometry,
 #     combine=False, dimensionality=THREE_D, type=DEFORMABLE_BODY)
 ```
 
-### 2. 材料 + 截面
+### 2. Material + Section
 
 ```python
-# 材料
+# Material
 mat = model.Material(name='Steel')
 mat.Elastic(table=((210000.0, 0.3),))
 
-# 截面
+# Section
 model.HomogeneousSolidSection(name='BeamSection', material='Steel')
 
-# 实体截面必须指派给 cell Set，而不是 face Set。
-part.SectionAssignment(region=part.sets['AllCells'],
-                       sectionName='BeamSection')
+# Solid sections must be assigned to cell Sets, never raw face Sets.
+part.SectionAssignment(
+    region=part.sets['AllCells'],
+    sectionName='BeamSection',
+)
 ```
 
-### 3. 装配
+### 3. Assembly
 
 ```python
 assembly = model.rootAssembly
 instance = assembly.Instance(name='Block-1', part=part, dependent=ON)
 ```
 
-### 4. 分析步
+### 4. Step
 
 ```python
-model.StaticStep(name='LoadStep', previous='Initial',
-                 nlgeom=OFF, timePeriod=1.0,
-                 initialInc=0.1, maxNumInc=100)
+model.StaticStep(
+    name='LoadStep',
+    previous='Initial',
+    nlgeom=OFF,
+    timePeriod=1.0,
+    initialInc=0.1,
+    maxNumInc=100,
+)
 ```
 
-### 5. BC + 荷载
+### 5. BCs + Loads
 
 ```python
-# 固定 Z=0 端面
-model.EncastreBC(name='FixLeft', createStepName='Initial',
-                 region=instance.sets['FixedEnd'])
+# Fix Z=0 end face
+model.EncastreBC(
+    name='FixLeft',
+    createStepName='Initial',
+    region=instance.sets['FixedEnd'],
+)
 
-# 在 Z=100 端面施加 1 MPa 向内压力。
-model.Pressure(name='EndPressure', createStepName='LoadStep',
-               region=instance.surfaces['LoadSurface'], magnitude=1.0)
+# Apply 1 MPa inward pressure at Z=100 end face
+model.Pressure(
+    name='EndPressure',
+    createStepName='LoadStep',
+    region=instance.surfaces['LoadSurface'],
+    magnitude=1.0,
+)
 ```
 
-### 6. 网格
+### 6. Mesh
 
 ```python
 from mesh import ElemType
 
 part.seedPart(size=5.0)
-part.setMeshControls(regions=part.cells,
-                     elemShape=HEX, technique=STRUCTURED)
-part.setElementType(regions=(part.cells,), elemTypes=(
-    ElemType(elemCode=C3D8R, elemLibrary=STANDARD),
-))
+part.setMeshControls(
+    regions=part.cells,
+    elemShape=HEX,
+    technique=STRUCTURED,
+)
+part.setElementType(
+    regions=(part.cells,),
+    elemTypes=(ElemType(elemCode=C3D8R, elemLibrary=STANDARD),),
+)
 part.generateMesh()
 ```
 
-### 7. 提交并立即返回
+### 7. Submit and Return Immediately
 
 ```python
 import os
@@ -120,18 +138,17 @@ result = {
 }
 ```
 
-此调用到此结束，同时结束当前聊天回复。不要调用 `waitForCompletion()`，也不要
-紧接着自动查询或在同一脚本中循环查询。
+Stop here and return control immediately. Never call `waitForCompletion()`, auto-poll, or loop status checks in the same call.
 
-### 8. 后续独立调用：查询一次状态
+### 8. Subsequent Independent Call: Single Status Check
 
 ```python
 from abaqus import mdb
 from abaqusConstants import COMPLETED
 
-job_name = 'FEA-Static-Job'
+job_name = 'Static-Job'
 if job_name not in mdb.jobs:
-    raise KeyError('当前受管 CAE 中不存在作业: %s' % job_name)
+    raise KeyError('Job does not exist in active CAE session: %s' % job_name)
 job = mdb.jobs[job_name]
 result = {
     'job_name': job_name,
@@ -140,10 +157,9 @@ result = {
 }
 ```
 
-若状态不是 `COMPLETED`，报告当前状态并停止；不要在聊天调用中等待或自动重查。
-后续 `abaqus.execute` 调用应继续传入提交时相同的 `workspace_dir`。
+If status is not `COMPLETED`, report current status and stop rather than blocking or polling in a loop. Always pass the same `workspace_dir` used at submission.
 
-### 9. 后续独立调用：完成后读取 ODB
+### 9. Subsequent Independent Call: Extract ODB After Completion
 
 ```python
 from abaqus import mdb
@@ -151,8 +167,8 @@ from abaqusConstants import COMPLETED
 from odbAccess import openOdb
 import os
 
-job_name = 'FEA-Static-Job'
-odb_path = os.path.abspath(job_name + '.odb')  # 使用与提交时相同的 workspace_dir
+job_name = 'Static-Job'
+odb_path = os.path.abspath(job_name + '.odb')  # Same workspace_dir used at submission
 job = mdb.jobs[job_name]
 if job.status != COMPLETED:
     result = {'job_name': job_name, 'status': str(job.status), 'ready': False}
@@ -173,11 +189,11 @@ else:
         odb.close()
 ```
 
-## 验证清单
+## Verification Checklist
 
-- [ ] 材料参数单位一致（mm-N-MPa）
-- [ ] 约束充分（消除刚体位移）
-- [ ] 荷载施加在正确的面和方向上
-- [ ] 网格密度合理（至少 2 层单元通过厚度）
-- [ ] 分析步为 StaticStep（非动力）
-- [ ] 作业名唯一（不重复）
+- [ ] Material properties match consistent units (`mm-N-MPa`)
+- [ ] Constraints eliminate all 6 rigid-body modes
+- [ ] Loads applied to correct regions and coordinate directions
+- [ ] Mesh density sufficient (at least 2 element layers across bending thickness)
+- [ ] Step is `StaticStep` (not dynamic)
+- [ ] Unique job name used

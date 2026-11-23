@@ -30,7 +30,7 @@ def main() -> int:
         symbol_key = args.symbol_key
         row = find_active_symbol(conn, bit, symbol_key)
         if row is None:
-            raise LookupError(f"Tekla {year} 中不存在 API: {symbol_key}")
+            raise LookupError(f"API not found in Tekla {year}: {symbol_key}")
         kind_label = KIND_LABELS[row["kind"]]
         if int(row["kind"]) == 10 and row["parent_id"] is not None:
             parent = conn.execute(

@@ -34,12 +34,12 @@ _JOB_FORBIDDEN_NAME_CHARACTERS = _MODEL_FORBIDDEN_NAME_CHARACTERS | {" ", ":"}
 
 
 def _issue(code: str, path: str, message: str) -> dict[str, str]:
-    """构造带错误码、JSON 路径和说明的统一问题记录。"""
+    """Construct a structured issue record with code, JSON path, and message."""
     return {"code": code, "path": path, "message": message}
 
 
 def _schema() -> dict[str, Any]:
-    """读取并解析技能内置的 ``analysis_spec`` JSON Schema。"""
+    """Load the bundled analysis_spec JSON schema."""
     return json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
 
 
@@ -48,7 +48,7 @@ def _validate_string(
     path: str,
     errors: list[dict[str, str]],
 ) -> str | Any:
-    """校验必填字符串并返回去除首尾空白后的值。"""
+    """Validate a required string field and return its stripped value."""
     if not isinstance(value, str) or not value.strip():
         errors.append(_issue("INVALID_STRING", path, "must be a non-empty string"))
         return value
@@ -62,7 +62,7 @@ def _validate_abaqus_name(
     *,
     kind: str = "object",
 ) -> str | Any:
-    """按 Abaqus/CAE 2024 规则校验用户可见对象名。"""
+    """Validate user-visible object names against Abaqus/CAE naming limits."""
     if not isinstance(value, str) or not value.strip():
         return value
     name = value.strip()
@@ -110,7 +110,7 @@ def _validate_object_shape(
     definition: dict[str, Any],
     errors: list[dict[str, str]],
 ) -> Any:
-    """依据 schema 定义递归校验对象字段、必填项和附加属性。"""
+    """Validate object properties, required keys, and allowed strings per schema."""
     if not isinstance(value, dict):
         errors.append(_issue("INVALID_TYPE", path, "must be an object"))
         return value
@@ -144,7 +144,7 @@ def _validate_object_shape(
 
 
 def normalize_analysis_spec(raw: Any) -> dict[str, Any]:
-    """规范化分析规格并返回确定性报告，不补造缺失工程数据。"""
+    """Normalize analysis_spec and return deterministic diagnostics without fabricating inputs."""
     schema = _schema()
     errors: list[dict[str, str]] = []
     warnings: list[dict[str, str]] = []
@@ -195,7 +195,7 @@ def normalize_analysis_spec(raw: Any) -> dict[str, Any]:
                     )
                 )
 
-            elif key == "contact" or analysis_type in {"接触", "接触分析"}:
+            elif key == "contact":
                 errors.append(
                     _issue(
                         "CONTACT_IS_NOT_A_PROCEDURE",

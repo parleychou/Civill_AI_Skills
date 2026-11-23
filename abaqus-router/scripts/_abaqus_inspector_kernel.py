@@ -15,7 +15,7 @@ import os
 
 
 def _safe_attr(obj, name, default=None):
-    """安全读取 Abaqus 代理对象属性，访问失败时返回默认值。"""
+    """Safely read an Abaqus proxy attribute, returning default on error."""
     try:
         return getattr(obj, name)
     except Exception:
@@ -23,7 +23,7 @@ def _safe_attr(obj, name, default=None):
 
 
 def _safe_len(value):
-    """安全取得代理集合长度，无法读取时按零处理。"""
+    """Safely obtain proxy collection length, returning 0 if unavailable."""
     try:
         return len(value)
     except Exception:
@@ -31,7 +31,7 @@ def _safe_len(value):
 
 
 def _repo_keys(repo):
-    """安全读取并排序 Abaqus repository 的字符串键。"""
+    """Safely read and sort string keys of an Abaqus repository."""
     try:
         return sorted([str(key) for key in repo.keys()])
     except Exception:
@@ -39,7 +39,7 @@ def _repo_keys(repo):
 
 
 def _limited(values, maximum):
-    """生成带总数和截断标记的限量列表。"""
+    """Return a bounded list with total count and truncation flag."""
     items = list(values)
     return {
         "count": len(items),
@@ -49,7 +49,7 @@ def _limited(values, maximum):
 
 
 def _class_name(value):
-    """返回代理对象的运行时类名，并兼容属性访问异常。"""
+    """Return the runtime class name of a proxy object safely."""
     try:
         return value.__class__.__name__
     except Exception:
@@ -57,7 +57,7 @@ def _class_name(value):
 
 
 def _region_counts(region):
-    """统计区域中的几何实体、节点和单元数量。"""
+    """Count geometric and mesh entities contained in a Region."""
     names = (
         "vertices",
         "edges",
@@ -71,7 +71,7 @@ def _region_counts(region):
 
 
 def _region_repo(repo, maximum):
-    """汇总 Set 或 Surface repository 中各区域的实体数量。"""
+    """Summarize entity counts for regions in a Set or Surface repository."""
     output = {}
     names = _repo_keys(repo)
     for name in names[:maximum]:
@@ -87,7 +87,7 @@ def _region_repo(repo, maximum):
 
 
 def _typed_repo(repo, maximum):
-    """列出 repository 对象的名称、类型及关联区域。"""
+    """List repository object names, classes, and create steps."""
     output = []
     names = _repo_keys(repo)
     for name in names[:maximum]:
@@ -110,7 +110,7 @@ def _typed_repo(repo, maximum):
 
 
 def _element_type_inventory(part, maximum):
-    """扫描 Part 已生成单元并统计实际单元类型。"""
+    """Scan generated elements on a Part and tally actual element types."""
     elements = _safe_attr(part, "elements", ())
     total = _safe_len(elements)
     scan_limit = max(10000, maximum * 1000)
@@ -138,7 +138,7 @@ def _element_type_inventory(part, maximum):
 
 
 def _mesh_control_inventory(part, maximum):
-    """读取 Part 各 Cell 或 Face 的网格控制参数。"""
+    """Read mesh control attributes across Cells or Faces on a Part."""
     get_mesh_control = _safe_attr(part, "getMeshControl")
     if not callable(get_mesh_control):
         return {"status": "UNAVAILABLE"}
@@ -199,7 +199,7 @@ def _mesh_control_inventory(part, maximum):
 
 
 def _mesh_stats_inventory(part):
-    """调用 ``getMeshStats`` 返回 Part 的实际网格统计。"""
+    """Invoke getMeshStats to return actual mesh element tallies for a Part."""
     get_mesh_stats = _safe_attr(part, "getMeshStats")
     if not callable(get_mesh_stats):
         return {"status": "UNAVAILABLE"}
@@ -236,7 +236,7 @@ def _mesh_stats_inventory(part):
 
 
 def _mesh_inventory(part, maximum):
-    """组合单元类型、网格控制和网格统计三类证据。"""
+    """Combine element types, mesh controls, and mesh stats into one report."""
     return {
         "element_types": _element_type_inventory(part, maximum),
         "controls": _mesh_control_inventory(part, maximum),
@@ -245,7 +245,7 @@ def _mesh_inventory(part, maximum):
 
 
 def _part_inventory(part, maximum):
-    """汇总一个 Part 的实体数量、截面指派、集合和网格状态。"""
+    """Summarize entity counts, section assignments, sets, and mesh state of a Part."""
     section_assignments = []
     for assignment in list(_safe_attr(part, "sectionAssignments", ()) or ())[:maximum]:
         region = _safe_attr(assignment, "region")
@@ -268,7 +268,7 @@ def _part_inventory(part, maximum):
 
 
 def _instance_inventory(instance, maximum):
-    """汇总一个 Assembly Instance 的依赖关系、实体数量和集合。"""
+    """Summarize dependency flag, entity counts, and sets of an Instance."""
     return {
         "type": _class_name(instance),
         "part_name": str(_safe_attr(instance, "partName", "")),
@@ -280,7 +280,7 @@ def _instance_inventory(instance, maximum):
 
 
 def inspect_model(mdb, model_name, maximum):
-    """列出模型或检查指定模型的仓库、Part、Instance 和分析对象。"""
+    """List models or inspect repositories, Parts, and Instances of one model."""
     model_names = _repo_keys(_safe_attr(mdb, "models", {}))
     report = {"available_models": model_names, "selected_model": None}
     if not model_name:
@@ -344,7 +344,7 @@ def inspect_model(mdb, model_name, maximum):
 
 
 def _decode_tail(data):
-    """依次尝试常见编码，将日志尾部字节转换为文本。"""
+    """Decode trailing log bytes across fallback encodings."""
     for encoding in ("utf-8", "gbk", "latin-1"):
         try:
             return data.decode(encoding)
@@ -354,7 +354,7 @@ def _decode_tail(data):
 
 
 def _log_diagnostic(path, maximum_lines):
-    """读取求解日志尾部，并返回文件状态和限量行内容。"""
+    """Read solver diagnostic file tail and extract bounded diagnostic lines."""
     if not os.path.isfile(path):
         return {"exists": False, "path": os.path.abspath(path)}
     size = os.path.getsize(path)
@@ -379,7 +379,7 @@ def _log_diagnostic(path, maximum_lines):
 
 
 def _job_messages(job, maximum):
-    """提取 Abaqus Job 对象最近的消息记录。"""
+    """Extract recent messages attached to an Abaqus Job object."""
     messages = []
     try:
         raw_messages = list(job.messages)
@@ -396,7 +396,7 @@ def _job_messages(job, maximum):
 
 
 def inspect_job(mdb, job_name, workspace_dir, maximum_lines):
-    """列出 Job 或检查指定 Job 的状态、消息和诊断文件。"""
+    """List jobs or inspect status, messages, and diagnostic files for one job."""
     job_names = _repo_keys(_safe_attr(mdb, "jobs", {}))
     report = {"available_jobs": job_names, "selected_job": None}
     if not job_name:
@@ -432,7 +432,7 @@ def inspect_job(mdb, job_name, workspace_dir, maximum_lines):
 
 
 def _frame_metadata(frame, index):
-    """提取一个 ODB Frame 的索引、增量和值等基本元数据。"""
+    """Extract metadata (index, id, increment, mode, frequency) from an ODB Frame."""
     return {
         "index": index,
         "frame_id": _safe_attr(frame, "frameId"),
@@ -445,7 +445,7 @@ def _frame_metadata(frame, index):
 
 
 def _field_catalog(frames, maximum):
-    """跨 Frame 汇总 Field Output、分量和有效不变量。"""
+    """Aggregate FieldOutput metadata across all frames of an ODB Step."""
     catalog = {}
     for frame_index, frame in enumerate(frames):
         field_outputs = _safe_attr(frame, "fieldOutputs", {})
@@ -492,7 +492,7 @@ def _field_catalog(frames, maximum):
 
 
 def _history_catalog(step, maximum):
-    """汇总一个 ODB Step 中的 History Region 和输出变量。"""
+    """Summarize HistoryRegions and output variables inside an ODB Step."""
     regions = []
     names = _repo_keys(_safe_attr(step, "historyRegions", {}))
     for name in names[:maximum]:
@@ -510,7 +510,7 @@ def _history_catalog(step, maximum):
 
 
 def _odb_region_inventory(assembly, maximum):
-    """汇总 ODB 根装配中的 Instance、Set 和 Surface 区域。"""
+    """Summarize instances, sets, and surfaces under the ODB rootAssembly."""
     instances = []
     names = _repo_keys(_safe_attr(assembly, "instances", {}))
     for name in names[:maximum]:
@@ -536,7 +536,7 @@ def _odb_region_inventory(assembly, maximum):
 
 
 def inspect_odb(odb_path, open_odb, maximum):
-    """只读打开 ODB，列出 Step、Frame、输出字段和区域清单。"""
+    """Open an ODB read-only and inventory steps, frames, outputs, and regions."""
     absolute_path = os.path.abspath(odb_path)
     if not os.path.isfile(absolute_path):
         return {"status": "NOT_FOUND", "path": absolute_path, "error": "ODB file does not exist"}
@@ -595,7 +595,7 @@ def inspect_odb(odb_path, open_odb, maximum):
 
 
 def inspect_abaqus(request):
-    """根据统一请求依次执行模型、Job 和 ODB 检查。"""
+    """Execute read-only model, job, and ODB checks according to the request."""
     from abaqus import mdb
 
     maximum = max(1, min(int(request.get("max_items", 200)), 1000))

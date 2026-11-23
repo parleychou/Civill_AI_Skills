@@ -24,7 +24,7 @@ OVERLOADABLE_KINDS = {7, 8, 9, 12}
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("type", help="Full declaring type name or exact T: key")
-    parser.add_argument("member", help="Exact member name returned by list_type_members.py")
+    parser.add_argument("member", help="Exact member name returned by scripts/query_type_members.py")
     parser.add_argument(
         "--kind",
         default="method",
@@ -36,7 +36,7 @@ def main() -> None:
     limit, offset = directory_window(args.limit, args.offset)
     member_kind = kind_from_name(args.kind)
     if member_kind not in OVERLOADABLE_KINDS:
-        raise ValueError("--kind 只允许 method/property/constructor/operator")
+        raise ValueError("--kind only allows method/property/constructor/operator")
 
     conn = connect_db()
     try:
@@ -62,8 +62,7 @@ def main() -> None:
         )
         if total == 0:
             raise LookupError(
-                f"{type_row['symbol_key']} 在 Tekla {year} 中没有"
-                f" {KIND_LABELS[member_kind]} {args.member}"
+                f"{type_row['symbol_key']} has no {KIND_LABELS[member_kind]} {args.member!r} in Tekla {year}"
             )
         rows = conn.execute(
             f"""

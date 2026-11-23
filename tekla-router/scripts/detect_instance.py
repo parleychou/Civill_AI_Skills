@@ -1,13 +1,9 @@
 # -*- coding: utf-8 -*-
 """Detect the local Tekla Structures runtime and cache its bin directory.
 
-The running process is authoritative.  A valid cache is used only when no
-Tekla process is running, which prevents a 2025 cache from selecting the wrong
-assemblies after the user has opened Tekla 2026.
-
-The cache lives in the current task workspace.  Both ``python_executor`` and
-skill query commands use that workspace as their current working directory, so
-each conversation keeps an independent Tekla version context.
+The running process is authoritative. A valid cache is used only when no
+Tekla process is running, preventing an older cached year from selecting wrong
+assemblies after another Tekla version opens.
 """
 
 from __future__ import annotations
@@ -23,7 +19,7 @@ from pathlib import Path
 
 try:
     import winreg
-except ImportError:  # pragma: no cover - this integration is Windows-only.
+except ImportError:  # pragma: no cover - Windows-only registry discovery.
     winreg = None
 
 
@@ -60,12 +56,7 @@ def _assembly_dirs(bin_dir: str | os.PathLike[str]) -> tuple[Path, ...]:
 
 
 def is_valid_bin(bin_dir: str | os.PathLike[str] | None) -> bool:
-    """A usable bin contains Model and base Structures assemblies.
-
-    Older Tekla releases may keep both assemblies in ``bin`` while newer ones
-    keep ``Tekla.Structures.dll`` in ``Net48Runtime``.  Requiring the latter
-    directory would incorrectly reject some supported annual versions.
-    """
+    """Return True if bin_dir contains Model and base Structures assemblies."""
     if not bin_dir:
         return False
     root = Path(bin_dir)
@@ -143,8 +134,8 @@ def detect_from_process() -> Path | None:
     if len(bins) > 1:
         values = "\n".join(f"- {path}" for path in bins)
         raise DetectionError(
-            "检测到多个不同版本的 Tekla 正在运行，无法可靠判断 Open API 将连接哪一个。"
-            f"请只保留目标实例后重试：\n{values}"
+            "Multiple Tekla versions are running concurrently; cannot reliably determine target Open API instance. "
+            f"Close extra instances and retry:\n{values}"
         )
     return bins[0] if bins else None
 
@@ -257,12 +248,12 @@ def make_result(bin_dir: str | os.PathLike[str], version: str | None = None) -> 
 def _manual_path() -> Path | None:
     if not sys.stdin.isatty():
         return None
-    value = input("请输入 Tekla bin 目录（直接回车取消）: ").strip().strip('"')
+    value = input("Enter Tekla bin directory (leave empty to cancel): ").strip().strip('"')
     if not value:
         return None
     path = Path(value)
     if not is_valid_bin(path):
-        raise DetectionError(f"无效 Tekla bin：{path}")
+        raise DetectionError(f"Invalid Tekla bin directory: {path}")
     return path
 
 
@@ -271,7 +262,7 @@ def detect(*, force: bool = False, manual_path: str | None = None, interactive: 
     if manual_path:
         path = Path(manual_path)
         if not is_valid_bin(path):
-            raise DetectionError(f"无效 Tekla bin：{path}")
+            raise DetectionError(f"Invalid Tekla bin directory: {path}")
         return make_result(path)
 
     process_path = detect_from_process()
@@ -288,33 +279,44 @@ def detect(*, force: bool = False, manual_path: str | None = None, interactive: 
         path = _manual_path()
     if path is None:
         raise DetectionError(
-            "未找到 Tekla。请先启动 Tekla 并打开模型，或使用 --path 指定 bin 目录。"
+            "Tekla Structures installation or active process not found. "
+            "Start Tekla with an open model or pass --path BIN_DIR."
         )
     return make_result(path)
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="检测本机 Tekla Structures 运行时")
-    parser.add_argument("--force", action="store_true", help="无运行实例时忽略缓存并重扫安装")
-    parser.add_argument("--path", help="手动指定 Tekla bin 目录")
-    parser.add_argument("--interactive", action="store_true", help="自动检测失败时允许交互输入")
-    parser.add_argument("--json", action="store_true", help="仅输出 JSON")
+    parser = argparse.ArgumentParser(description="Detect local Tekla Structures runtime")
+    parser.add_argument("--self-check", action="store_true", help="Print detector contract JSON and exit")
+    parser.add_argument("--force", action="store_true", help="Ignore cache and rescan installations")
+    parser.add_argument("--path", help="Explicitly pass Tekla bin directory")
+    parser.add_argument("--interactive", action="store_true", help="Allow prompting for path on failure")
+    parser.add_argument("--json", action="store_true", help="Print JSON output only")
     args = parser.parse_args(argv)
+
+    if args.self_check:
+        print(json.dumps({
+            "status": "ok",
+            "self_check": True,
+            "cache_file": CACHE_FILENAME,
+            "required_dlls": list(REQUIRED_DLLS),
+        }, indent=2))
+        return 0
 
     try:
         result = detect(force=args.force, manual_path=args.path, interactive=args.interactive)
         save_cache(result)
     except DetectionError as exc:
-        print(f"错误: {exc}", file=sys.stderr)
+        print(f"Error: {exc}", file=sys.stderr)
         return 2
 
     if args.json:
         print(json.dumps(result, ensure_ascii=False))
     else:
-        print(f"TEKLA_BIN = {result['tekla_bin']}")
-        print(f"版本      = {result['version']}")
-        print(f"API 年份  = {result.get('api_year', 'unknown')}")
-        print(f"缓存      = {cache_path()}")
+        print(f"TEKLA_BIN   = {result['tekla_bin']}")
+        print(f"VERSION     = {result['version']}")
+        print(f"API_YEAR    = {result.get('api_year', 'unknown')}")
+        print(f"CACHE_FILE  = {cache_path()}")
     return 0
 
 
