@@ -1,0 +1,26 @@
+{
+  "drawing": {
+    "kind": "drawing_json",
+    "segments": "../dwg-floor-to-gama-model/build/04_beam_segments.json",
+    "members": "../dwg-floor-to-gama-model/build/03_members.json",
+    "name": "Drawing Floor 5"
+  },
+  "reference": {
+    "kind": "gama_dump",
+    "beams": "yjk_floor4_beams.txt",
+    "columns": "yjk_floor4_cols.txt",
+    "name": "YJK Standard Floor 4"
+  },
+  "matching": {
+    "angle_tol": 2.5,
+    "perp_tol": 700.0,
+    "overlap_min": 0.7
+  },
+  "compare": {
+    "tolerance_mm": 20.0
+  },
+  "report": {
+    "output_dir": "compare_out",
+    "title": "Beam Section Comparison: Drawing vs. YJK Standard Floor 4"
+  }
+}

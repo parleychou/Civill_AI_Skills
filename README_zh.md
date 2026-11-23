@@ -56,6 +56,7 @@
 * **`tekla-router`**: 实现对活动状态下 Tekla Structures 2020–2026 实例的编程控制与模型交互，支持梁柱板构件建模、节点细部连接及工程出图，纯 CLR 驱动无外部依赖。
 * **`plants-router`**: 基于 MCP 通信通道操控工业建筑及工厂结构三维设计环境，支持梁柱斜撑建模、独立基础及工业通廊栈桥自动化装配，内置多跨通廊拓扑自检生成器。
 * **`dwg-floor-to-gama-model`**: 从 AutoCAD 结构平面图（DWG）翻模并在 GAMA 画布生成 `NSModel`（柱/梁/板，不改写 YJK 工程），回写梁段编号至图纸并支持与 YJK 标准层梁截面逐根校审。
+* **`beam-section-compare`**: 逐根比对结构平面图与 YJK 标准层、两版施工图或计算模型导出的梁截面尺寸（`b x h`），按柱心对位与覆盖率匹配，输出 `PASS/FAIL/CONFLICT/REVIEW/UNMATCHED` 清单并支持差异回写 DWG。
 * **`structural-plan-layout-workflow`**: 结构方案规划、柱网拓扑生成与梁柱构件截面初选。
 
 ### 4. 有限元力学求解与出图
@@ -127,6 +128,7 @@
 | **`tekla-router`** | Trimble Tekla Structures / 钢结构 | Tekla 2020–2026 构件建模、节点细部深化与工程出图 | `SKILL.md`、安装探测、探针脚本、通用构件与连接专篇 |
 | **`plants-router`** | PlantS / 工业建筑三维 | MCP 驱动工业建筑空间构架、独立基础与通廊栈桥建模 | `SKILL.md`、12跨工业通廊拓扑自检生成器 |
 | **`dwg-floor-to-gama-model`** | AutoCAD + YJK GAMA | DWG 结构平面图翻模至 GAMA 画布 `NSModel`、梁段标注与截面校审 | `SKILL.md`、10个流水线脚本、2个 C# GAMA 卡片、4篇规约手册 |
+| **`beam-section-compare`** | AutoCAD + YJK GAMA | 逐根梁截面比对（`b x h`）、柱心对位残差分析与差异回写 DWG | `SKILL.md`、4个比对/标注脚本、GAMA 楼层导出卡片、2篇规则手册 |
 | **`matrix-stiffness-2d`** | 结构力学 / 有限元 | 2D 直接刚度法平面有限元求解内核 | 刚度矩阵装配、求解器代码 |
 | **`mechanics-diagram-renderer`** | 结构力学 | 受拉侧内力图出图规范渲染 | Canvas/SVG 渲染器、视口模板 |
 | **`structure-benchmark-verifier`** | 结构力学基准 | 经典力学题库基准回归验证 | 经典算例库、回归测试脚本 |

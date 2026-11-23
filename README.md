@@ -56,6 +56,7 @@ While general-purpose LLMs excel at generic programming, they struggle with civi
 * **`tekla-router`**: Programmatic control and model interaction with active Trimble Tekla Structures 2020–2026 instances via pure CLR, supporting structural framing, connection detailing, and automated drawings.
 * **`plants-router`**: Controls 3D industrial structural engineering environments via MCP channels, supporting framing members, foundations, and automated conveyor corridor assembly.
 * **`dwg-floor-to-gama-model`**: Converts an open structural floor-plan DWG into a GAMA canvas `NSModel` (columns, beams, slabs) without mutating the YJK project, marks beam segments on the DWG, and audits beam sections against a YJK standard floor.
+* **`beam-section-compare`**: Compares beam plan sections (`b x h`) beam-by-beam across drawing vs. YJK standard floor, drawing revisions, or exported analysis models, outputting `PASS/FAIL/CONFLICT/REVIEW/UNMATCHED` reports and DWG markup.
 * **`structural-plan-layout-workflow`**: Structural framing layout design, column grid synthesis, and preliminary beam/column member dimensioning.
 
 ### 4. Finite Element Mechanics & Standardization
@@ -133,6 +134,7 @@ Visit our official web repository to browse, preview, and download individual sk
 | **`tekla-router`** | Trimble Tekla Structures / Steel Detailing | Tekla 2020–2026 structural framing, connection detailing, and automated drawings | `SKILL.md`, install discovery, probe script, component references |
 | **`plants-router`** | PlantS / Industrial Structural 3D | MCP-driven industrial structure modeling, isolated foundations, and conveyor trestles | `SKILL.md`, 12-bay conveyor corridor topology generator |
 | **`dwg-floor-to-gama-model`** | AutoCAD + YJK GAMA | DWG structural floor plan to GAMA canvas `NSModel`, beam segment marking & section audit | `SKILL.md`, 10 pipeline scripts, 2 C# GAMA cards, 4 rule references |
+| **`beam-section-compare`** | AutoCAD + YJK GAMA | Beam-by-beam plan section comparison (`b x h`), alignment residuals & DWG discrepancy markup | `SKILL.md`, 4 comparison/markup scripts, GAMA floor dumper, 2 references |
 | **`matrix-stiffness-2d`** | Structural Mechanics / FEA | 2D Direct Stiffness Method finite element solver kernel | Stiffness solver, internal force engine |
 | **`mechanics-diagram-renderer`** | Structural Mechanics | Tension-side bending moment diagram renderer | Canvas/SVG renderers, viewport templates |
 | **`structure-benchmark-verifier`** | Benchmark Verification | Automated regression test suite against classic problems | 100+ benchmark cases, runner scripts |
