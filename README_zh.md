@@ -55,6 +55,7 @@
 * **`staadpro-router`**: 自动化控制 STAAD.Pro 进行空间结构建模、荷载施加、有限元计算与响应结果提取，覆盖 39 个 OpenSTAAD 功能模块与完整单位代码映射。
 * **`tekla-router`**: 实现对活动状态下 Tekla Structures 2020–2026 实例的编程控制与模型交互，支持梁柱板构件建模、节点细部连接及工程出图，纯 CLR 驱动无外部依赖。
 * **`plants-router`**: 基于 MCP 通信通道操控工业建筑及工厂结构三维设计环境，支持梁柱斜撑建模、独立基础及工业通廊栈桥自动化装配，内置多跨通廊拓扑自检生成器。
+* **`dwg-floor-to-gama-model`**: 从 AutoCAD 结构平面图（DWG）翻模并在 GAMA 画布生成 `NSModel`（柱/梁/板，不改写 YJK 工程），回写梁段编号至图纸并支持与 YJK 标准层梁截面逐根校审。
 * **`structural-plan-layout-workflow`**: 结构方案规划、柱网拓扑生成与梁柱构件截面初选。
 
 ### 4. 有限元力学求解与出图
@@ -125,6 +126,7 @@
 | **`staadpro-router`** | Bentley STAAD.Pro / 空间结构 | STAAD.Pro 空间结构建模、荷载施加、求解与 OpenSTAAD 接口 | `SKILL.md`、39个功能模块映射、常数表、刚架算例 |
 | **`tekla-router`** | Trimble Tekla Structures / 钢结构 | Tekla 2020–2026 构件建模、节点细部深化与工程出图 | `SKILL.md`、安装探测、探针脚本、通用构件与连接专篇 |
 | **`plants-router`** | PlantS / 工业建筑三维 | MCP 驱动工业建筑空间构架、独立基础与通廊栈桥建模 | `SKILL.md`、12跨工业通廊拓扑自检生成器 |
+| **`dwg-floor-to-gama-model`** | AutoCAD + YJK GAMA | DWG 结构平面图翻模至 GAMA 画布 `NSModel`、梁段标注与截面校审 | `SKILL.md`、10个流水线脚本、2个 C# GAMA 卡片、4篇规约手册 |
 | **`matrix-stiffness-2d`** | 结构力学 / 有限元 | 2D 直接刚度法平面有限元求解内核 | 刚度矩阵装配、求解器代码 |
 | **`mechanics-diagram-renderer`** | 结构力学 | 受拉侧内力图出图规范渲染 | Canvas/SVG 渲染器、视口模板 |
 | **`structure-benchmark-verifier`** | 结构力学基准 | 经典力学题库基准回归验证 | 经典算例库、回归测试脚本 |

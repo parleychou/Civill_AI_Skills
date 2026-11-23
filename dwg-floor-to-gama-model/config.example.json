@@ -1,0 +1,54 @@
+{
+  "drawing": {
+    "name_contains": "5",
+    "must_be_active": true
+  },
+  "blocks": {
+    "beams": "2#-5F-LB",
+    "columns": "2#-2F~6F-KZ"
+  },
+  "layers": {
+    "beam_lines": [
+      "S-BEAM-I"
+    ],
+    "beam_text": [
+      "S-BEAM-TEXT"
+    ],
+    "slab_text": [
+      "S-SLAB-TEXT"
+    ],
+    "column_poly": [
+      "S-COLS"
+    ]
+  },
+  "storey": {
+    "height": 4200.0,
+    "top_elevation": 4200.0,
+    "origin": null
+  },
+  "model": {
+    "default_slab_thickness": 120,
+    "slab_thickness_table": {
+      "LB1": 120,
+      "LB2": 120,
+      "LB3": 150,
+      "LB4": 300
+    }
+  },
+  "tolerances": {
+    "pair_width_min": 150.0,
+    "pair_width_max": 800.0,
+    "pair_overlap": 0.45,
+    "width_consistency": 60.0,
+    "orig_section_perp": 950.0,
+    "column_snap_perp": 300.0,
+    "column_snap_endpoint": 1200.0,
+    "node_tol": 60.0,
+    "min_slab_area_m2": 1.5,
+    "match_perp": 700.0,
+    "beam_extend_perp": 1200.0,
+    "beam_extend_max": 1500.0,
+    "endpoint_merge": 300.0
+  },
+  "output_dir": "build"
+}
