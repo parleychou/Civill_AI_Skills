@@ -46,6 +46,7 @@ While general-purpose LLMs excel at generic programming, they struggle with civi
 ### 3. Structural Database & Analysis Interfaces
 * **`yjk-gama-restart`**: Automated background lifecycle and headless orchestration for YJK and GAMA. Drives `yjks.exe` process launch, project loading, and GAMA invocation via `pgw_g` using Win32 messaging, with intelligent modal prompt handling and NSMcp daemon reliability.
 * **`yjk-database`**: Direct SQLite underlying read/write access to YJK (`.ydb`) structural databases, component geometry queries, and sectional property extraction.
+* **`yjk-displacement-curve`**: Parses YJK `wdisp.out` analysis outputs and generates standalone interactive inter-story drift angle curve HTML reports supporting load-case switching, `1/300` limit reference lines, and single- or multi-model comparison.
 * **`sap2000-python`**: SAP2000 OAPI modeling, load case definitions, load combinations, and member internal force extraction.
 * **`midas-civil-nx-api`**: First-edition midas Civil NX Open API skill (HTTP REST + JSON). Uses the session Base URL and `MAPI-Key`, covering documents, units, materials, sections, modeling, analysis, and results, kept separate from Gen. Ships an offline-searchable field and endpoint catalog so it works without the original local handbook. Not yet runtime-tested.
 * **`midas-gen-nx-api`**: Independent midas Gen NX Open API skill. Default offline search only returns verified connection facts and official NX-series shared field pages; there is no complete Gen-specific field manual. Civil material is opt-in and is never a Gen write contract. Not yet runtime-tested.
@@ -124,6 +125,7 @@ Visit our official web repository to browse, preview, and download individual sk
 | **`processorcard-builder`** | GAMA (盈建科参数化) / C# .NET | Custom ProcessorCard secondary development and .crd generation | SDK csproj template, ProcessorCardTemplate.cs, API reference |
 | **`yjk-gama-restart`** | YJK / GAMA Lifecycle | Headless Win32 process automation, project opening, and GAMA restart | `yjk-gama.ps1`, `yjk-win.ps1`, `SKILL.md` |
 | **`yjk-database`** | YJK (盈建科) | Direct SQLite read/write access to YJK `.ydb` models | Database baseline, validation scripts |
+| **`yjk-displacement-curve`** | YJK (盈建科) / Post-Processing | Parses `wdisp.out` to generate interactive inter-story drift angle curve HTML reports (single or multi-model comparison) | `SKILL.md`, `parse_wdisp.py`, `html_template.html`, `example_output.html` |
 | **`sap2000-python`** | CSI SAP2000 | OAPI structural modeling, loading, and force extraction | OAPI reference, extraction scripts |
 | **`midas-civil-nx-api`** | midas Civil NX | Civil NX Open API (HTTP REST + JSON) for documents, modeling, analysis, and results; offline-searchable field catalog | `SKILL.md`, field catalog, official shared pages, example JSON, offline search/verifier |
 | **`midas-gen-nx-api`** | midas Gen NX | Independent Gen NX Open API skill (verified + official shared fields only by default; first edition) | `SKILL.md`, official shared pages, limitations, offline search/verifier |

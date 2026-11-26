@@ -1,0 +1,724 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>YJK 层间位移角曲线</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        :root {
+            --bg: #eef3f7;
+            --panel: rgba(255, 255, 255, 0.88);
+            --panel-strong: #ffffff;
+            --ink: #10233d;
+            --ink-soft: #58708b;
+            --grid: rgba(25, 57, 90, 0.12);
+            --accent: #1f6fb2;
+            --accent-soft: rgba(31, 111, 178, 0.12);
+            --warn: #d46b08;
+            --shadow: 0 18px 50px rgba(32, 56, 88, 0.14);
+            --radius-lg: 24px;
+            --radius-md: 18px;
+            --font-ui: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Hiragino Sans GB", sans-serif;
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            min-height: 100vh;
+            font-family: var(--font-ui);
+            color: var(--ink);
+            background:
+                radial-gradient(circle at top left, rgba(31, 111, 178, 0.16), transparent 26%),
+                radial-gradient(circle at top right, rgba(212, 107, 8, 0.1), transparent 28%),
+                linear-gradient(180deg, #f4f7fb 0%, var(--bg) 100%);
+        }
+
+        .page {
+            width: min(1360px, calc(100vw - 32px));
+            margin: 24px auto;
+            display: grid;
+            gap: 18px;
+        }
+
+        .hero,
+        .panel {
+            background: var(--panel);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.78);
+            box-shadow: var(--shadow);
+        }
+
+        .hero {
+            border-radius: 28px;
+            padding: 28px 30px 24px;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .hero::after {
+            content: "";
+            position: absolute;
+            inset: auto -60px -80px auto;
+            width: 220px;
+            height: 220px;
+            border-radius: 50%;
+            background: radial-gradient(circle, rgba(31, 111, 178, 0.14), transparent 68%);
+        }
+
+        .hero-top {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            gap: 16px;
+            flex-wrap: wrap;
+        }
+
+        .eyebrow {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 6px 12px;
+            border-radius: 999px;
+            background: var(--accent-soft);
+            color: var(--accent);
+            font-size: 13px;
+            font-weight: 700;
+            letter-spacing: 0.04em;
+        }
+
+        h1 {
+            margin: 14px 0 8px;
+            font-size: clamp(28px, 4vw, 42px);
+            line-height: 1.1;
+            letter-spacing: -0.03em;
+        }
+
+        .subtitle {
+            margin: 0;
+            color: var(--ink-soft);
+            font-size: 15px;
+            line-height: 1.7;
+            max-width: 860px;
+        }
+
+        .hero-meta {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+            margin-top: 18px;
+        }
+
+        .pill {
+            display: inline-flex;
+            align-items: center;
+            padding: 8px 12px;
+            border-radius: 999px;
+            background: rgba(255, 255, 255, 0.92);
+            border: 1px solid rgba(16, 35, 61, 0.08);
+            color: var(--ink);
+            font-size: 13px;
+            font-weight: 600;
+        }
+
+        .layout {
+            display: grid;
+            grid-template-columns: 320px minmax(0, 1fr);
+            gap: 18px;
+        }
+
+        .panel {
+            border-radius: var(--radius-lg);
+            padding: 22px;
+        }
+
+        .panel h2 {
+            margin: 0 0 16px;
+            font-size: 18px;
+            letter-spacing: -0.02em;
+        }
+
+        .panel p {
+            margin: 0;
+            color: var(--ink-soft);
+            line-height: 1.7;
+            font-size: 14px;
+        }
+
+        .control-stack {
+            display: grid;
+            gap: 16px;
+        }
+
+        .field {
+            display: grid;
+            gap: 8px;
+        }
+
+        .field label,
+        .section-title {
+            font-size: 13px;
+            font-weight: 700;
+            color: var(--ink-soft);
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+        }
+
+        select {
+            width: 100%;
+            border: 1px solid rgba(16, 35, 61, 0.14);
+            border-radius: 14px;
+            background: var(--panel-strong);
+            color: var(--ink);
+            padding: 13px 14px;
+            font: inherit;
+            transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
+        }
+
+        select:hover,
+        select:focus {
+            outline: none;
+            border-color: rgba(31, 111, 178, 0.5);
+            box-shadow: 0 0 0 4px rgba(31, 111, 178, 0.1);
+            transform: translateY(-1px);
+        }
+
+        .metrics {
+            display: grid;
+            gap: 12px;
+        }
+
+        .metric {
+            border-radius: var(--radius-md);
+            background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(245, 249, 252, 0.92));
+            border: 1px solid rgba(16, 35, 61, 0.08);
+            padding: 14px 16px;
+        }
+
+        .metric-title {
+            display: block;
+            font-size: 12px;
+            color: var(--ink-soft);
+            margin-bottom: 8px;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+            font-weight: 700;
+        }
+
+        .metric strong {
+            display: block;
+            font-size: 22px;
+            line-height: 1.1;
+            letter-spacing: -0.03em;
+        }
+
+        .metric small {
+            display: block;
+            margin-top: 6px;
+            font-size: 13px;
+            color: var(--ink-soft);
+        }
+
+        .warn-card {
+            background: linear-gradient(180deg, rgba(255, 245, 235, 0.95), rgba(255, 249, 243, 0.95));
+            border-color: rgba(212, 107, 8, 0.16);
+        }
+
+        .chart-panel {
+            display: grid;
+            gap: 18px;
+        }
+
+        .chart-head {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            gap: 16px;
+            flex-wrap: wrap;
+        }
+
+        .chart-note {
+            display: grid;
+            gap: 6px;
+            color: var(--ink-soft);
+            font-size: 14px;
+        }
+
+        .chart-wrap {
+            position: relative;
+            min-height: 640px;
+            padding: 12px;
+            border-radius: 22px;
+            background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(248, 251, 253, 0.98));
+            border: 1px solid rgba(16, 35, 61, 0.07);
+        }
+
+        canvas {
+            width: 100%;
+            height: 100%;
+        }
+
+        .series-list {
+            display: grid;
+            gap: 10px;
+        }
+
+        .series-row {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) auto auto;
+            gap: 10px;
+            align-items: center;
+            padding: 12px 14px;
+            border-radius: 16px;
+            background: rgba(255, 255, 255, 0.82);
+            border: 1px solid rgba(16, 35, 61, 0.08);
+        }
+
+        .series-name {
+            min-width: 0;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-size: 14px;
+            font-weight: 600;
+        }
+
+        .swatch {
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            flex: 0 0 auto;
+        }
+
+        .series-value,
+        .series-floor {
+            font-size: 13px;
+            color: var(--ink-soft);
+            white-space: nowrap;
+        }
+
+        .footer-note {
+            display: grid;
+            gap: 8px;
+            font-size: 13px;
+            color: var(--ink-soft);
+        }
+
+        @media (max-width: 1100px) {
+            .layout {
+                grid-template-columns: 1fr;
+            }
+
+            .chart-wrap {
+                min-height: 520px;
+            }
+        }
+
+        @media (max-width: 720px) {
+            .page {
+                width: min(100vw - 18px, 100%);
+                margin: 10px auto 22px;
+            }
+
+            .hero,
+            .panel {
+                padding: 18px;
+                border-radius: 20px;
+            }
+
+            .chart-wrap {
+                min-height: 420px;
+                padding: 4px;
+            }
+
+            .series-row {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="page">
+        <section class="hero">
+            <div class="hero-top">
+                <div>
+                    <span class="eyebrow" id="modeBadge">YJK STRUCTURAL REVIEW</span>
+                    <h1 id="pageTitle">层间位移角曲线</h1>
+                    <p class="subtitle" id="pageSubtitle"></p>
+                </div>
+            </div>
+            <div class="hero-meta" id="heroMeta"></div>
+        </section>
+
+        <div class="layout">
+            <aside class="panel control-stack">
+                <div>
+                    <h2>查看控制</h2>
+                    <p>以工况为主切换视图，摘要区会同步显示当前可见曲线的控制值与控制楼层。</p>
+                </div>
+
+                <div class="field">
+                    <label for="caseSelect">工况选择</label>
+                    <select id="caseSelect">
+                        <option value="all">全部工况</option>
+                    </select>
+                </div>
+
+                <div class="metrics">
+                    <article class="metric">
+                        <span class="metric-title">当前视图</span>
+                        <strong id="metricScope">全部工况</strong>
+                        <small id="metricSeriesCount">0 条曲线</small>
+                    </article>
+
+                    <article class="metric">
+                        <span class="metric-title">最大位移角</span>
+                        <strong id="metricPeak">0.00000</strong>
+                        <small id="metricPeakNote">对应 1/0</small>
+                    </article>
+
+                    <article class="metric warn-card">
+                        <span class="metric-title">控制楼层</span>
+                        <strong id="metricFloor">-</strong>
+                        <small id="metricModel">-</small>
+                    </article>
+
+                    <article class="metric">
+                        <span class="metric-title">参考限值</span>
+                        <strong id="metricLimit">1/300</strong>
+                        <small id="metricLimitValue">0.00333</small>
+                    </article>
+                </div>
+            </aside>
+
+            <main class="panel chart-panel">
+                <div class="chart-head">
+                    <div>
+                        <h2 id="chartTitle">层间位移角曲线</h2>
+                        <div class="chart-note">
+                            <span>横轴为层间位移角小数值，纵轴为楼层号。</span>
+                            <span>橙色虚线为规范参考限值 1/300，所有楼层均按从小到大排列。</span>
+                        </div>
+                    </div>
+                    <div class="pill" id="generationInfo"></div>
+                </div>
+
+                <div class="chart-wrap">
+                    <canvas id="displacementChart"></canvas>
+                </div>
+
+                <section>
+                    <div class="section-title">当前可见系列摘要</div>
+                    <div class="series-list" id="seriesList"></div>
+                </section>
+
+                <section class="footer-note">
+                    <span>数据规则：每个工况每层取最大层间位移角，tooltip 中同时展示小数值和 1/n。</span>
+                    <span>页面数据已内嵌，可直接双击打开，无需额外启动本地 Web 服务。</span>
+                </section>
+            </main>
+        </div>
+    </div>
+
+    <script>
+        const payload = __DATA_PLACEHOLDER__;
+
+        const projectPalette = ["#1f6fb2", "#d35436", "#2f855a", "#7b4db1", "#0f766e"];
+        const casePalette = ["#1f6fb2", "#d35436", "#2f855a", "#7b4db1", "#0f766e", "#b45309", "#475569", "#0b7285"];
+        const caseDashPatterns = [[], [10, 6], [3, 5], [14, 6, 3, 6], [2, 4], [12, 8], [8, 3, 2, 3]];
+
+        let chart = null;
+
+        function formatDecimal(value) {
+            return Number(value).toFixed(5);
+        }
+
+        function formatReciprocal(value) {
+            if (!value) {
+                return "-";
+            }
+            return `1/${Math.round(1 / value)}`;
+        }
+
+        function getCaseName(caseKey) {
+            const match = payload.cases.find((item) => item.key === caseKey);
+            return match ? match.name : caseKey;
+        }
+
+        function getVisibleSeries(selectedCase) {
+            if (selectedCase === "all") {
+                return payload.series;
+            }
+            return payload.series.filter((item) => item.caseKey === selectedCase);
+        }
+
+        function buildDataset(seriesItem, index, selectedCase) {
+            const mode = payload.metadata.mode;
+            const modelIndex = payload.metadata.projectNames.indexOf(seriesItem.model);
+            const caseIndex = payload.cases.findIndex((item) => item.key === seriesItem.caseKey);
+
+            let color = casePalette[index % casePalette.length];
+            let borderDash = [];
+
+            if (mode === "compare") {
+                color = projectPalette[(modelIndex >= 0 ? modelIndex : index) % projectPalette.length];
+                borderDash = selectedCase === "all"
+                    ? caseDashPatterns[(caseIndex >= 0 ? caseIndex : index) % caseDashPatterns.length]
+                    : [];
+            }
+
+            if (mode === "single") {
+                color = casePalette[(caseIndex >= 0 ? caseIndex : index) % casePalette.length];
+            }
+
+            return {
+                label: mode === "compare"
+                    ? `${seriesItem.caseName} · ${seriesItem.model}`
+                    : seriesItem.caseName,
+                data: seriesItem.points,
+                borderColor: color,
+                backgroundColor: color,
+                pointRadius: selectedCase === "all" ? 4 : 5,
+                pointHoverRadius: 7,
+                borderWidth: selectedCase === "all" ? 2 : 3,
+                pointBorderWidth: 0,
+                showLine: true,
+                tension: 0.24,
+                fill: false,
+                borderDash,
+            };
+        }
+
+        function buildLimitDataset(selectedSeries) {
+            const visibleMaxFloor = selectedSeries.reduce(
+                (result, item) => Math.max(result, item.maxFloor),
+                payload.metadata.maxFloor || 1
+            );
+
+            return {
+                label: `规范限值 ${formatReciprocal(payload.metadata.limitValue)}`,
+                data: [
+                    { x: payload.metadata.limitValue, y: 1 },
+                    { x: payload.metadata.limitValue, y: visibleMaxFloor }
+                ],
+                borderColor: "#d46b08",
+                backgroundColor: "#d46b08",
+                pointRadius: 0,
+                pointHoverRadius: 0,
+                borderWidth: 2,
+                borderDash: [8, 6],
+                showLine: true,
+                fill: false,
+            };
+        }
+
+        function updateSummary(selectedCase, visibleSeries, datasets) {
+            const metricScope = document.getElementById("metricScope");
+            const metricSeriesCount = document.getElementById("metricSeriesCount");
+            const metricPeak = document.getElementById("metricPeak");
+            const metricPeakNote = document.getElementById("metricPeakNote");
+            const metricFloor = document.getElementById("metricFloor");
+            const metricModel = document.getElementById("metricModel");
+            const seriesList = document.getElementById("seriesList");
+            const chartTitle = document.getElementById("chartTitle");
+
+            const scopeName = selectedCase === "all" ? "全部工况" : getCaseName(selectedCase);
+            metricScope.textContent = scopeName;
+            metricSeriesCount.textContent = `${visibleSeries.length} 条曲线`;
+            chartTitle.textContent = selectedCase === "all"
+                ? "全部工况层间位移角总览"
+                : `${scopeName} 层间位移角曲线`;
+
+            if (!visibleSeries.length) {
+                metricPeak.textContent = "0.00000";
+                metricPeakNote.textContent = "对应 -";
+                metricFloor.textContent = "-";
+                metricModel.textContent = "-";
+                seriesList.innerHTML = "";
+                return;
+            }
+
+            const peakSeries = visibleSeries.reduce((result, item) => (
+                !result || item.maxValue > result.maxValue ? item : result
+            ), null);
+
+            metricPeak.textContent = formatDecimal(peakSeries.maxValue);
+            metricPeakNote.textContent = `对应 ${formatReciprocal(peakSeries.maxValue)}`;
+            metricFloor.textContent = `${peakSeries.maxFloor} 层`;
+            metricModel.textContent = payload.metadata.mode === "compare"
+                ? `${peakSeries.model} · ${peakSeries.caseName}`
+                : peakSeries.caseName;
+
+            seriesList.innerHTML = visibleSeries.map((item, index) => `
+                <div class="series-row">
+                    <div class="series-name">
+                        <span class="swatch" style="background:${datasets[index].borderColor}"></span>
+                        <span>${payload.metadata.mode === "compare" ? `${item.caseName} · ${item.model}` : item.caseName}</span>
+                    </div>
+                    <div class="series-value">最大值 ${formatDecimal(item.maxValue)} / ${formatReciprocal(item.maxValue)}</div>
+                    <div class="series-floor">控制楼层 ${item.maxFloor} 层</div>
+                </div>
+            `).join("");
+        }
+
+        function renderChart(selectedCase) {
+            const visibleSeries = getVisibleSeries(selectedCase);
+            const datasets = visibleSeries.map((item, index) => buildDataset(item, index, selectedCase));
+            datasets.push(buildLimitDataset(visibleSeries));
+
+            if (!chart) {
+                const ctx = document.getElementById("displacementChart").getContext("2d");
+                chart = new Chart(ctx, {
+                    type: "scatter",
+                    data: { datasets },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        interaction: {
+                            mode: "nearest",
+                            intersect: false,
+                        },
+                        animation: {
+                            duration: 560,
+                            easing: "easeOutQuart",
+                        },
+                        layout: {
+                            padding: { top: 10, right: 12, bottom: 6, left: 8 },
+                        },
+                        scales: {
+                            x: {
+                                title: {
+                                    display: true,
+                                    text: "层间位移角（小数）",
+                                    color: "#10233d",
+                                    font: { size: 14, weight: "700" }
+                                },
+                                ticks: {
+                                    color: "#58708b",
+                                    callback: (value) => Number(value).toFixed(4)
+                                },
+                                grid: { color: "rgba(25, 57, 90, 0.12)" }
+                            },
+                            y: {
+                                title: {
+                                    display: true,
+                                    text: "楼层号",
+                                    color: "#10233d",
+                                    font: { size: 14, weight: "700" }
+                                },
+                                ticks: {
+                                    color: "#58708b",
+                                    stepSize: 1,
+                                    precision: 0,
+                                },
+                                grid: { color: "rgba(25, 57, 90, 0.12)" },
+                                min: 1,
+                            }
+                        },
+                        plugins: {
+                            legend: {
+                                position: "right",
+                                labels: {
+                                    usePointStyle: true,
+                                    pointStyle: "circle",
+                                    padding: 14,
+                                    color: "#10233d",
+                                    filter: (legendItem) => !legendItem.text.startsWith("规范限值")
+                                }
+                            },
+                            tooltip: {
+                                backgroundColor: "rgba(16, 35, 61, 0.92)",
+                                titleColor: "#ffffff",
+                                bodyColor: "#eaf2f8",
+                                padding: 12,
+                                cornerRadius: 12,
+                                callbacks: {
+                                    title: (items) => items.length ? `楼层 ${items[0].parsed.y}` : "",
+                                    label(context) {
+                                        if (context.dataset.label.startsWith("规范限值")) {
+                                            return `${context.dataset.label}: ${formatDecimal(payload.metadata.limitValue)}`;
+                                        }
+
+                                        const point = context.raw;
+                                        const lines = [
+                                            context.dataset.label,
+                                            `位移角: ${formatDecimal(point.x)} (${formatReciprocal(point.x)})`
+                                        ];
+                                        if (point.tower) {
+                                            lines.push(`塔号: ${point.tower}`);
+                                        }
+                                        if (point.h) {
+                                            lines.push(`层高: ${point.h} mm`);
+                                        }
+                                        return lines;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                });
+            } else {
+                chart.data.datasets = datasets;
+                chart.update();
+            }
+
+            updateSummary(selectedCase, visibleSeries, datasets);
+        }
+
+        function populateSelect() {
+            const select = document.getElementById("caseSelect");
+            payload.cases.forEach((item) => {
+                const option = document.createElement("option");
+                option.value = item.key;
+                option.textContent = item.name;
+                select.appendChild(option);
+            });
+
+            select.addEventListener("change", (event) => {
+                renderChart(event.target.value);
+            });
+        }
+
+        function renderHero() {
+            const title = document.getElementById("pageTitle");
+            const subtitle = document.getElementById("pageSubtitle");
+            const modeBadge = document.getElementById("modeBadge");
+            const heroMeta = document.getElementById("heroMeta");
+            const generationInfo = document.getElementById("generationInfo");
+            const metricLimit = document.getElementById("metricLimit");
+            const metricLimitValue = document.getElementById("metricLimitValue");
+
+            const modeText = payload.metadata.mode === "compare" ? "双模型对比" : "单模型曲线";
+            title.textContent = `${payload.metadata.projectLabel} 层间位移角曲线`;
+            subtitle.textContent = payload.metadata.mode === "compare"
+                ? "相同工况在同一张图中展示，不同模型使用不同颜色，便于快速判断方案差异与控制楼层。"
+                : "按工况查看单模型各楼层最大层间位移角，图中同时给出规范参考限值与控制信息。";
+            modeBadge.textContent = `YJK ${modeText.toUpperCase()}`;
+            generationInfo.textContent = `生成时间 ${payload.metadata.generatedAt}`;
+            metricLimit.textContent = `1/${payload.metadata.limitRatio}`;
+            metricLimitValue.textContent = formatDecimal(payload.metadata.limitValue);
+            document.title = `${payload.metadata.projectLabel} 层间位移角曲线`;
+
+            const pills = [
+                `${modeText}`,
+                `${payload.metadata.projectNames.length} 个模型`,
+                `${payload.metadata.caseCount} 个工况`,
+                `最高 ${payload.metadata.maxFloor} 层`
+            ];
+
+            heroMeta.innerHTML = pills.map((text) => `<span class="pill">${text}</span>`).join("");
+        }
+
+        function init() {
+            renderHero();
+            populateSelect();
+            renderChart("all");
+        }
+
+        init();
+    </script>
+</body>
+</html>

@@ -46,6 +46,7 @@
 ### 3. 结构数据库与模型接口
 * **`yjk-gama-restart`**: 盈建科 YJK 与 GAMA 自动化无焦点启闭与运维管理。基于 Win32 消息驱动 `yjks.exe` 进程启动、指定模型打开、通过 `pgw_g` 命令唤起 Y-GAMA，支持弹窗自动化响应识别与 NSMcp 宿主生命周期保活运维。
 * **`yjk-database`**: 盈建科 YJK (`.ydb`) SQLite 底层构件批量读写、几何截面查询与模型修改。
+* **`yjk-displacement-curve`**: 解析 YJK `wdisp.out` 结构分析结果，生成可离线直接打开的层间位移角曲线交互网页，支持工况切换、`1/300` 规范限值参考线与单/多模型对比。
 * **`sap2000-python`**: SAP2000 OAPI 建模、工况组合、荷载定义与构件内力结果自动化提取。
 * **`midas-civil-nx-api`**: midas Civil NX Open API（HTTP REST + JSON）技能包。从产品会话读取 Base URL 与 `MAPI-Key`，覆盖文档、单位、材料、截面、建模、分析与结果查询，并与 Gen 完全分开。包内含可离线检索的接口与字段目录，不依赖本机原始手册。初版，未经实机联调。
 * **`midas-gen-nx-api`**: midas Gen NX Open API 独立技能包。默认离线检索只返回已证实的连接方法与官方 NX 共享字段；没有完整 Gen 专用字段手册。Civil 对照需显式开启且不得当作 Gen 可执行契约。初版，未经实机联调。
@@ -118,6 +119,7 @@
 | **`processorcard-builder`** | 盈建科 GAMA / C# .NET | GAMA ProcessorCard 数据处理卡片二次开发 | SDK csproj 模板、卡片骨架代码、API 说明与示例集 |
 | **`yjk-gama-restart`** | 盈建科 YJK / GAMA | YJK 与 GAMA 无焦点启闭、模型打开与运维自动化 | `yjk-gama.ps1`、`yjk-win.ps1`、`SKILL.md` |
 | **`yjk-database`** | 盈建科 YJK | YJK 结构数据库 SQLite 底层构件读写 | YDB 读取脚本、基准数据库 |
+| **`yjk-displacement-curve`** | 盈建科 YJK / 结果后处理 | 解析 `wdisp.out` 生成层间位移角曲线交互网页（支持工况切换与单/多模型对比） | `SKILL.md`、`parse_wdisp.py`、`html_template.html`、`example_output.html` |
 | **`sap2000-python`** | SAP2000 | SAP2000 OAPI 建模与内力提取 | OAPI 文档、内力提取脚本 |
 | **`midas-civil-nx-api`** | midas Civil NX | Civil NX Open API（HTTP REST + JSON）文档、建模、分析与结果查询；包内可离线检索字段 | `SKILL.md`、字段目录、官方共享页、示例 JSON、离线检索与校验脚本 |
 | **`midas-gen-nx-api`** | midas Gen NX | Gen NX Open API 独立技能包（默认仅已证实连接资料与官方共享字段，初版） | `SKILL.md`、官方共享页、限制说明、离线检索与校验脚本 |
