@@ -58,6 +58,7 @@
 * **`plants-router`**: 基于 MCP 通信通道操控工业建筑及工厂结构三维设计环境，支持梁柱斜撑建模、独立基础及工业通廊栈桥自动化装配，内置多跨通廊拓扑自检生成器。
 * **`dwg-floor-to-gama-model`**: 从 AutoCAD 结构平面图（DWG）翻模并在 GAMA 画布生成 `NSModel`（柱/梁/板，不改写 YJK 工程），回写梁段编号至图纸并支持与 YJK 标准层梁截面逐根校审。
 * **`beam-section-compare`**: 逐根比对结构平面图与 YJK 标准层、两版施工图或计算模型导出的梁截面尺寸（`b x h`），按柱心对位与覆盖率匹配，输出 `PASS/FAIL/CONFLICT/REVIEW/UNMATCHED` 清单并支持差异回写 DWG。
+* **`yjk-cstrike-scene`**: 通过本地 NSMcp 读取已打开的 YJK 结构模型并恢复楼板区域，生成符合 `mapversion 220` 拓扑规范的 GoldSrc 实体，调用 VHLT v34 编译为可执行 CS 1.6 BSP 地图并启动运行。
 * **`structural-plan-layout-workflow`**: 结构方案规划、柱网拓扑生成与梁柱构件截面初选。
 
 ### 4. 有限元力学求解与出图

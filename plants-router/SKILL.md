@@ -13,6 +13,12 @@ license: Apache-2.0
 
 Use the PlantS MCP execution environment to inspect, construct, and update 3D industrial plant frames—beams, columns, bracings, cross-sections, material grades, isolated foundations, and multi-bay conveyor trusses.
 
+## Prerequisites & Graceful Fallback
+
+- **Required Runtime**: Live modeling calls require a Windows workstation with **PlantS** installed (`PlantS.exe`) and an active **`plantsmcp` MCP runtime** injecting `connect_to_plants`, `function_search`, and `is_server_connected`.
+- **Pre-Flight Check**: Before invoking modeling APIs, check `callable(globals().get("connect_to_plants"))` in Python (or run `python scripts/conveyor_corridor.py --self-check` for standalone contract verification).
+- **Degraded Offline Delivery**: If `plantsmcp` or `PlantS.exe` is unavailable in the current environment, **stop live session calls immediately** and inform the user that a live PlantS MCP host is required—never fabricate `DataKeyRef` (`class_id`/`data_id`) entity handles. For conveyor corridor tasks, you can still run `python scripts/conveyor_corridor.py ... --output corridor.json` to deliver the verified 3D truss coordinates, sections, and isolated footing schedule offline for later live replay.
+
 ## Standard Three-Phase Workflow
 
 Operate exclusively in three ordered phases: **Connect -> Discover API -> Execute**.

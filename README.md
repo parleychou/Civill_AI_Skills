@@ -58,6 +58,7 @@ While general-purpose LLMs excel at generic programming, they struggle with civi
 * **`plants-router`**: Controls 3D industrial structural engineering environments via MCP channels, supporting framing members, foundations, and automated conveyor corridor assembly.
 * **`dwg-floor-to-gama-model`**: Converts an open structural floor-plan DWG into a GAMA canvas `NSModel` (columns, beams, slabs) without mutating the YJK project, marks beam segments on the DWG, and audits beam sections against a YJK standard floor.
 * **`beam-section-compare`**: Compares beam plan sections (`b x h`) beam-by-beam across drawing vs. YJK standard floor, drawing revisions, or exported analysis models, outputting `PASS/FAIL/CONFLICT/REVIEW/UNMATCHED` reports and DWG markup.
+* **`yjk-cstrike-scene`**: Converts an open YJK structural model read via local NSMcp into a sealed GoldSrc (`mapversion 220`) Counter-Strike 1.6 BSP map compiled with VHLT v34 and launches it locally.
 * **`structural-plan-layout-workflow`**: Structural framing layout design, column grid synthesis, and preliminary beam/column member dimensioning.
 
 ### 4. Finite Element Mechanics & Standardization
