@@ -1,321 +1,283 @@
 # -*- coding: utf-8 -*-
-"""Detect the local Tekla Structures runtime and cache its bin directory.
-
-The running process is authoritative. A valid cache is used only when no
-Tekla process is running, preventing an older cached year from selecting wrong
-assemblies after another Tekla version opens.
-"""
+"""Locate active or installed Tekla Structures runtime bin folders on Windows."""
 
 from __future__ import annotations
 
 import argparse
-import datetime as _datetime
+import datetime as _dt
 import json
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 try:
     import winreg
-except ImportError:  # pragma: no cover - Windows-only registry discovery.
-    winreg = None
+except ImportError:
+    winreg = None  # type: ignore
 
 
 CACHE_FILENAME = "tekla_env.json"
-REQUIRED_DLLS = ("Tekla.Structures.Model.dll", "Tekla.Structures.dll")
-
-COMMON_ROOTS = (
-    Path(r"C:\Program Files\Tekla Structures"),
-    Path(r"C:\Program Files (x86)\Tekla Structures"),
-    Path(r"C:\Tekla Structures"),
-    Path(r"C:\Tekla"),
-    Path(r"D:\Program Files\Tekla Structures"),
-    Path(r"D:\Program Files (x86)\Tekla Structures"),
-    Path(r"D:\Tekla Structures"),
-    Path(r"D:\Tekla"),
-    Path(r"E:\Tekla Structures"),
-    Path(r"E:\Tekla"),
+CORE_DLLS: Tuple[str, str] = ("Tekla.Structures.Model.dll", "Tekla.Structures.dll")
+STANDARD_ROOTS: Tuple[Path, ...] = tuple(
+    Path(p)
+    for p in (
+        r"C:\Program Files\Tekla Structures",
+        r"C:\Program Files (x86)\Tekla Structures",
+        r"C:\Tekla Structures",
+        r"C:\Tekla",
+        r"D:\Program Files\Tekla Structures",
+        r"D:\Program Files (x86)\Tekla Structures",
+        r"D:\Tekla Structures",
+        r"D:\Tekla",
+        r"E:\Tekla Structures",
+        r"E:\Tekla",
+    )
 )
 
 
 class DetectionError(RuntimeError):
-    pass
+    """Raised when Tekla Structures runtime discovery fails or is ambiguous."""
 
 
 def cache_path() -> Path:
-    """Return the Tekla environment cache in the current task workspace."""
     return Path.cwd() / CACHE_FILENAME
 
 
-def _assembly_dirs(bin_dir: str | os.PathLike[str]) -> tuple[Path, ...]:
-    root = Path(bin_dir)
-    runtime = root / "Net48Runtime"
-    return (root, runtime) if runtime.is_dir() else (root,)
-
-
 def is_valid_bin(bin_dir: str | os.PathLike[str] | None) -> bool:
-    """Return True if bin_dir contains Model and base Structures assemblies."""
     if not bin_dir:
         return False
     root = Path(bin_dir)
     if not root.is_dir():
         return False
-    dirs = _assembly_dirs(root)
-    return all(any((folder / dll).is_file() for folder in dirs) for dll in REQUIRED_DLLS)
+    dirs = (root, root / "Net48Runtime") if (root / "Net48Runtime").is_dir() else (root,)
+    return all(any((folder / dll).is_file() for folder in dirs) for dll in CORE_DLLS)
+
+
+def parse_api_year(text: object) -> Optional[int]:
+    m = re.search(r"(?<!\d)(20\d{2})(?!\d)", str(text))
+    return int(m.group(1)) if m else None
 
 
 def infer_version(bin_dir: str | os.PathLike[str]) -> str:
-    for part in reversed(Path(bin_dir).parts):
-        match = re.search(r"(?<!\d)(20\d{2})(?:\.\d+)?(?!\d)", part)
-        if match:
-            return match.group(0)
+    for seg in reversed(Path(bin_dir).parts):
+        m = re.search(r"(?<!\d)(20\d{2})(?:\.\d+)?(?!\d)", seg)
+        if m:
+            return m.group(0)
     return "unknown"
 
 
-def parse_api_year(value: object) -> int | None:
-    match = re.search(r"(?<!\d)(20\d{2})(?!\d)", str(value))
-    return int(match.group(1)) if match else None
+class TeklaDiscovery:
+    """Resolves the active Tekla bin directory: running process > cache > registry/disk."""
 
+    @staticmethod
+    def _exec_process_query(cmd: List[str]) -> List[Path]:
+        try:
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=15.0,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except (OSError, subprocess.SubprocessError):
+            return []
+        found: List[Path] = []
+        for line in proc.stdout.splitlines():
+            clean = line.strip().strip('"')
+            if clean.lower().endswith("teklastructures.exe"):
+                found.append(Path(clean))
+        return found
 
-def _run_paths(command: list[str], timeout: float = 15.0) -> list[Path]:
-    try:
-        completed = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-    except (OSError, subprocess.SubprocessError):
-        return []
-    paths: list[Path] = []
-    for raw in completed.stdout.splitlines():
-        value = raw.strip().strip('"')
-        if value and value.lower().endswith("teklastructures.exe"):
-            paths.append(Path(value))
-    return paths
-
-
-def running_bins() -> list[Path]:
-    """Return distinct, valid bin directories for running Tekla processes."""
-    executables = _run_paths(
-        [
-            "powershell",
-            "-NoProfile",
-            "-Command",
-            "Get-Process -Name TeklaStructures -ErrorAction SilentlyContinue "
-            "| Select-Object -ExpandProperty Path -Unique",
-        ]
-    )
-    if not executables:
-        executables = _run_paths(
+    @classmethod
+    def running_bin_dirs(cls) -> List[Path]:
+        exes = cls._exec_process_query(
             [
-                "wmic",
-                "process",
-                "where",
-                "name='TeklaStructures.exe'",
-                "get",
-                "ExecutablePath",
+                "powershell",
+                "-NoProfile",
+                "-Command",
+                "Get-Process -Name TeklaStructures -ErrorAction SilentlyContinue "
+                "| Select-Object -ExpandProperty Path -Unique",
             ]
         )
-
-    unique: dict[str, Path] = {}
-    for exe in executables:
-        candidate = exe.parent
-        if is_valid_bin(candidate):
-            unique[os.path.normcase(os.path.normpath(str(candidate)))] = candidate
-    return list(unique.values())
-
-
-def detect_from_process() -> Path | None:
-    bins = running_bins()
-    if len(bins) > 1:
-        values = "\n".join(f"- {path}" for path in bins)
-        raise DetectionError(
-            "Multiple Tekla versions are running concurrently; cannot reliably determine target Open API instance. "
-            f"Close extra instances and retry:\n{values}"
-        )
-    return bins[0] if bins else None
-
-
-def _registry_value_candidates(key) -> list[Path]:
-    result: list[Path] = []
-    for value_name in ("Bin", "InstallDir", "InstallPath", "Path", ""):
-        try:
-            value, _ = winreg.QueryValueEx(key, value_name)
-        except OSError:
-            continue
-        if isinstance(value, str) and value.strip():
-            path = Path(value.strip().strip('"'))
-            result.extend((path, path / "bin", path / "nt", path / "bin" / "x64"))
-    return result
-
-
-def detect_from_registry() -> Path | None:
-    if winreg is None:
-        return None
-    roots = (
-        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Tekla\Structures"),
-        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Tekla\Structures"),
-    )
-    found: list[Path] = []
-    for hive, base in roots:
-        try:
-            with winreg.OpenKey(hive, base) as root:
-                found.extend(_registry_value_candidates(root))
-                index = 0
-                while True:
-                    try:
-                        child_name = winreg.EnumKey(root, index)
-                        index += 1
-                    except OSError:
-                        break
-                    try:
-                        with winreg.OpenKey(root, child_name) as child:
-                            found.extend(_registry_value_candidates(child))
-                    except OSError:
-                        continue
-        except OSError:
-            continue
-    return _newest_valid(found)
-
-
-def _version_key(path: Path) -> tuple[int, ...]:
-    values = re.findall(r"\d+", infer_version(path))
-    return tuple(int(value) for value in values) or (0,)
-
-
-def _newest_valid(candidates) -> Path | None:
-    unique: dict[str, Path] = {}
-    for raw in candidates:
-        path = Path(raw)
-        if is_valid_bin(path):
-            unique[os.path.normcase(os.path.normpath(str(path)))] = path
-    values = sorted(unique.values(), key=_version_key, reverse=True)
-    return values[0] if values else None
-
-
-def detect_from_dirs() -> Path | None:
-    found: list[Path] = []
-    for root in COMMON_ROOTS:
-        if not root.is_dir():
-            continue
-        for version_dir in root.iterdir():
-            if not version_dir.is_dir():
-                continue
-            found.extend(
-                (
-                    version_dir / "bin",
-                    version_dir / "nt",
-                    version_dir / "bin" / "x64",
-                )
+        if not exes:
+            exes = cls._exec_process_query(
+                ["wmic", "process", "where", "name='TeklaStructures.exe'", "get", "ExecutablePath"]
             )
-    return _newest_valid(found)
+        dedup: Dict[str, Path] = {}
+        for exe in exes:
+            parent = exe.parent
+            if is_valid_bin(parent):
+                dedup[os.path.normcase(os.path.normpath(str(parent)))] = parent
+        return list(dedup.values())
+
+    @classmethod
+    def pick_newest(cls, paths: Iterable[Path]) -> Optional[Path]:
+        dedup: Dict[str, Path] = {}
+        for p in paths:
+            if is_valid_bin(p):
+                dedup[os.path.normcase(os.path.normpath(str(p)))] = p
+        if not dedup:
+            return None
+        return sorted(
+            dedup.values(),
+            key=lambda p: tuple(int(n) for n in re.findall(r"\d+", infer_version(p))) or (0,),
+            reverse=True,
+        )[0]
+
+    @classmethod
+    def scan_registry(cls) -> Optional[Path]:
+        if winreg is None:
+            return None
+        candidates: List[Path] = []
+        hives = (
+            r"SOFTWARE\Tekla\Structures",
+            r"SOFTWARE\WOW6432Node\Tekla\Structures",
+        )
+        for reg_path in hives:
+            try:
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, reg_path) as root:
+                    cls._read_key_paths(root, candidates)
+                    idx = 0
+                    while True:
+                        try:
+                            sub_name = winreg.EnumKey(root, idx)
+                            idx += 1
+                        except OSError:
+                            break
+                        try:
+                            with winreg.OpenKey(root, sub_name) as sub:
+                                cls._read_key_paths(sub, candidates)
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+        return cls.pick_newest(candidates)
+
+    @staticmethod
+    def _read_key_paths(key, out: List[Path]) -> None:
+        for val_name in ("Bin", "InstallDir", "InstallPath", "Path", ""):
+            try:
+                val, _ = winreg.QueryValueEx(key, val_name)
+            except OSError:
+                continue
+            if isinstance(val, str) and val.strip():
+                p = Path(val.strip().strip('"'))
+                out.extend((p, p / "bin", p / "nt", p / "bin" / "x64"))
+
+    @classmethod
+    def scan_standard_roots(cls) -> Optional[Path]:
+        candidates: List[Path] = []
+        for root in STANDARD_ROOTS:
+            if not root.is_dir():
+                continue
+            for subdir in root.iterdir():
+                if subdir.is_dir():
+                    candidates.extend((subdir / "bin", subdir / "nt", subdir / "bin" / "x64"))
+        return cls.pick_newest(candidates)
 
 
-def load_cache() -> dict | None:
-    path = cache_path()
+def load_cache() -> Optional[dict]:
+    cpath = cache_path()
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        payload = json.loads(cpath.read_text(encoding="utf-8"))
     except (OSError, ValueError, TypeError):
         return None
-    return data if is_valid_bin(data.get("tekla_bin")) else None
+    return payload if is_valid_bin(payload.get("tekla_bin")) else None
 
 
 def save_cache(data: dict) -> None:
-    path = cache_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_suffix(path.suffix + ".tmp")
-    temp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(temp, path)
+    cpath = cache_path()
+    cpath.parent.mkdir(parents=True, exist_ok=True)
+    tmp = cpath.with_suffix(cpath.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, cpath)
 
 
-def make_result(bin_dir: str | os.PathLike[str], version: str | None = None) -> dict:
-    version = version or infer_version(bin_dir)
-    result = {
-        "tekla_bin": str(Path(bin_dir).resolve()),
-        "version": version,
-        "detected_at": _datetime.datetime.now().isoformat(timespec="seconds"),
+def build_descriptor(bin_dir: Path, version: Optional[str] = None) -> dict:
+    ver = version or infer_version(bin_dir)
+    info: Dict[str, object] = {
+        "tekla_bin": str(bin_dir.resolve()),
+        "version": ver,
+        "detected_at": _dt.datetime.now().isoformat(timespec="seconds"),
     }
-    year = parse_api_year(version)
-    if year is not None:
-        result["api_year"] = year
-    return result
+    yr = parse_api_year(ver)
+    if yr is not None:
+        info["api_year"] = yr
+    return info
 
 
-def _manual_path() -> Path | None:
-    if not sys.stdin.isatty():
-        return None
-    value = input("Enter Tekla bin directory (leave empty to cancel): ").strip().strip('"')
-    if not value:
-        return None
-    path = Path(value)
-    if not is_valid_bin(path):
-        raise DetectionError(f"Invalid Tekla bin directory: {path}")
-    return path
-
-
-def detect(*, force: bool = False, manual_path: str | None = None, interactive: bool = False) -> dict:
-    """Detect Tekla. A running process always wins over cache/installed versions."""
+def detect(*, force: bool = False, manual_path: Optional[str] = None, interactive: bool = False) -> dict:
     if manual_path:
-        path = Path(manual_path)
-        if not is_valid_bin(path):
-            raise DetectionError(f"Invalid Tekla bin directory: {path}")
-        return make_result(path)
+        p = Path(manual_path)
+        if not is_valid_bin(p):
+            raise DetectionError(f"Invalid Tekla bin directory: {p}")
+        return build_descriptor(p)
 
-    process_path = detect_from_process()
-    if process_path is not None:
-        return make_result(process_path)
+    running = TeklaDiscovery.running_bin_dirs()
+    if len(running) > 1:
+        listed = "\n".join(f"- {p}" for p in running)
+        raise DetectionError(f"Multiple Tekla processes detected; close extras and retry:\n{listed}")
+    if running:
+        return build_descriptor(running[0])
 
     if not force:
         cached = load_cache()
         if cached is not None:
             return cached
 
-    path = detect_from_registry() or detect_from_dirs()
-    if path is None and interactive:
-        path = _manual_path()
-    if path is None:
+    located = TeklaDiscovery.scan_registry() or TeklaDiscovery.scan_standard_roots()
+    if located is None and interactive and sys.stdin.isatty():
+        entered = input("Tekla bin directory: ").strip().strip('"')
+        if entered:
+            located = Path(entered)
+            if not is_valid_bin(located):
+                raise DetectionError(f"Invalid Tekla bin directory: {located}")
+    if located is None:
         raise DetectionError(
-            "Tekla Structures installation or active process not found. "
-            "Start Tekla with an open model or pass --path BIN_DIR."
+            "Tekla Structures process or installation not found; launch Tekla or pass --path BIN_DIR."
         )
-    return make_result(path)
+    return build_descriptor(located)
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Detect local Tekla Structures runtime")
-    parser.add_argument("--self-check", action="store_true", help="Print detector contract JSON and exit")
-    parser.add_argument("--force", action="store_true", help="Ignore cache and rescan installations")
-    parser.add_argument("--path", help="Explicitly pass Tekla bin directory")
-    parser.add_argument("--interactive", action="store_true", help="Allow prompting for path on failure")
-    parser.add_argument("--json", action="store_true", help="Print JSON output only")
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="Discover local Tekla Structures installation.")
+    parser.add_argument("--self-check", action="store_true", help="Emit JSON contract and exit.")
+    parser.add_argument("--force", action="store_true", help="Bypass cached tekla_env.json.")
+    parser.add_argument("--path", help="Explicit Tekla bin path override.")
+    parser.add_argument("--interactive", action="store_true", help="Prompt on TTY if discovery fails.")
+    parser.add_argument("--json", action="store_true", help="Emit JSON result only.")
     args = parser.parse_args(argv)
 
     if args.self_check:
-        print(json.dumps({
-            "status": "ok",
-            "self_check": True,
-            "cache_file": CACHE_FILENAME,
-            "required_dlls": list(REQUIRED_DLLS),
-        }, indent=2))
+        print(
+            json.dumps(
+                {
+                    "status": "ok",
+                    "self_check": True,
+                    "cache_file": CACHE_FILENAME,
+                    "required_dlls": list(CORE_DLLS),
+                },
+                indent=2,
+            )
+        )
         return 0
 
     try:
-        result = detect(force=args.force, manual_path=args.path, interactive=args.interactive)
-        save_cache(result)
+        res = detect(force=args.force, manual_path=args.path, interactive=args.interactive)
+        save_cache(res)
     except DetectionError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
 
     if args.json:
-        print(json.dumps(result, ensure_ascii=False))
+        print(json.dumps(res, ensure_ascii=False))
     else:
-        print(f"TEKLA_BIN   = {result['tekla_bin']}")
-        print(f"VERSION     = {result['version']}")
-        print(f"API_YEAR    = {result.get('api_year', 'unknown')}")
+        print(f"TEKLA_BIN   = {res['tekla_bin']}")
+        print(f"VERSION     = {res['version']}")
+        print(f"API_YEAR    = {res.get('api_year', 'unknown')}")
         print(f"CACHE_FILE  = {cache_path()}")
     return 0
 

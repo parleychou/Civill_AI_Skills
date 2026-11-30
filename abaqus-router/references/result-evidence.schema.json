@@ -1,106 +1,92 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schema.org/fea-standards/abaqus-result-evidence-1.0.json",
-  "title": "Abaqus result evidence",
+  "$id": "https://civill-ai.org/schemas/abaqus-result-evidence-1.0.json",
+  "title": "Post-Solve Result Evidence Record (Abaqus v1.0)",
+  "description": "Normalized ODB extraction payload verified by evaluate_evidence.py against equilibrium, energy, contact, singularity, and acceptance gates.",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version", "provenance", "solver"],
   "properties": {
-    "schema_version": {"const": "1.0"},
+    "schema_version": { "const": "1.0", "description": "Evidence payload schema revision." },
     "provenance": {
       "type": "object",
-      "required": [
-        "odb_paths",
-        "step",
-        "frames",
-        "regions",
-        "coordinate_system",
-        "position",
-        "averaging",
-        "extractor"
-      ],
+      "description": "Traceability metadata identifying source ODBs, frames, regions, and extraction coordinates.",
+      "required": ["odb_paths", "step", "frames", "regions", "coordinate_system", "position", "averaging", "extractor"],
       "properties": {
-        "odb_paths": {"type": "array", "minItems": 1, "items": {"type": "string"}},
-        "job_name": {"type": "string"},
-        "step": {"type": "string"},
-        "frames": {"type": "array", "minItems": 1},
-        "regions": {"type": "object"},
-        "coordinate_system": {"type": "string"},
-        "position": {"type": "string"},
-        "averaging": {"type": "string"},
-        "extractor": {"type": "string"},
-        "notes": {"type": "string"}
+        "odb_paths": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "job_name": { "type": "string" },
+        "step": { "type": "string" },
+        "frames": { "type": "array", "minItems": 1 },
+        "regions": { "type": "object" },
+        "coordinate_system": { "type": "string" },
+        "position": { "type": "string" },
+        "averaging": { "type": "string" },
+        "extractor": { "type": "string" },
+        "notes": { "type": "string" }
       }
     },
     "solver": {
       "type": "object",
+      "description": "Solver completion status and error/warning tallies from .sta/.dat/.msg.",
       "required": ["terminal_state", "analysis_errors", "analysis_warnings"],
       "properties": {
-        "terminal_state": {"type": "string"},
-        "analysis_errors": {"type": "integer", "minimum": 0},
-        "analysis_warnings": {"type": "integer", "minimum": 0},
-        "diagnostic_lines": {"type": "array", "items": {"type": "string"}}
+        "terminal_state": { "type": "string" },
+        "analysis_errors": { "type": "integer", "minimum": 0 },
+        "analysis_warnings": { "type": "integer", "minimum": 0 },
+        "diagnostic_lines": { "type": "array", "items": { "type": "string" } }
       }
-    },
-    "environment_limitations": {
-      "type": "array",
-      "items": {"$ref": "#/$defs/environmentLimitation"}
     },
     "equilibrium": {
       "type": "object",
-      "required": [
-        "applied_force",
-        "reaction_force",
-        "applied_moment",
-        "reaction_moment",
-        "reference_point",
-        "force_criterion_id",
-        "moment_criterion_id"
-      ],
+      "description": "Global resultant force and moment balance check.",
+      "required": ["applied_force", "reaction_force", "applied_moment", "reaction_moment", "reference_point", "force_criterion_id", "moment_criterion_id"],
       "properties": {
-        "applied_force": {"$ref": "#/$defs/vector3"},
-        "reaction_force": {"$ref": "#/$defs/vector3"},
-        "applied_moment": {"$ref": "#/$defs/vector3"},
-        "reaction_moment": {"$ref": "#/$defs/vector3"},
-        "reference_point": {"$ref": "#/$defs/vector3"},
-        "characteristic_force": {"type": "number", "exclusiveMinimum": 0},
-        "characteristic_moment": {"type": "number", "exclusiveMinimum": 0},
-        "force_criterion_id": {"type": "string"},
-        "moment_criterion_id": {"type": "string"}
+        "applied_force": { "$ref": "#/$defs/vector3" },
+        "reaction_force": { "$ref": "#/$defs/vector3" },
+        "applied_moment": { "$ref": "#/$defs/vector3" },
+        "reaction_moment": { "$ref": "#/$defs/vector3" },
+        "reference_point": { "$ref": "#/$defs/vector3" },
+        "characteristic_force": { "type": "number", "exclusiveMinimum": 0 },
+        "characteristic_moment": { "type": "number", "exclusiveMinimum": 0 },
+        "force_criterion_id": { "type": "string" },
+        "moment_criterion_id": { "type": "string" }
       }
     },
     "energy": {
       "type": "object",
+      "description": "Explicit or implicit step energy balance history and gate bindings.",
       "required": ["series", "criteria"],
       "properties": {
-        "series": {"type": "object"},
-        "criteria": {"type": "object", "additionalProperties": {"type": "string"}}
+        "series": { "type": "object" },
+        "criteria": { "type": "object", "additionalProperties": { "type": "string" } }
       }
     },
     "contact": {
       "type": "object",
+      "description": "Contact status, active count, penetration, slip, and pressure diagnostics.",
       "required": ["expected_state", "available_outputs", "total_count", "active_count"],
       "properties": {
-        "expected_state": {"enum": ["engaged", "separated", "mixed"]},
-        "available_outputs": {"type": "array", "items": {"type": "string"}},
-        "total_count": {"type": "integer", "minimum": 0},
-        "active_count": {"type": "integer", "minimum": 0},
-        "max_penetration": {"type": "number", "minimum": 0},
-        "max_slip": {"type": "number", "minimum": 0},
-        "max_pressure": {"type": "number"},
-        "criteria": {"type": "object", "additionalProperties": {"type": "string"}}
+        "expected_state": { "enum": ["engaged", "separated", "mixed"] },
+        "available_outputs": { "type": "array", "items": { "type": "string" } },
+        "total_count": { "type": "integer", "minimum": 0 },
+        "active_count": { "type": "integer", "minimum": 0 },
+        "max_penetration": { "type": "number", "minimum": 0 },
+        "max_slip": { "type": "number", "minimum": 0 },
+        "max_pressure": { "type": "number" },
+        "criteria": { "type": "object", "additionalProperties": { "type": "string" } }
       }
     },
     "stress_singularity": {
       "type": "array",
+      "description": "Multi-mesh raw peak vs robust quantile stress progression checks.",
       "items": {
         "type": "object",
         "required": ["region", "raw_metric", "robust_metric", "samples", "criterion_id"],
         "properties": {
-          "region": {"type": "string"},
-          "raw_metric": {"type": "string"},
-          "robust_metric": {"type": "string"},
-          "criterion_id": {"type": "string"},
+          "region": { "type": "string" },
+          "raw_metric": { "type": "string" },
+          "robust_metric": { "type": "string" },
+          "criterion_id": { "type": "string" },
           "samples": {
             "type": "array",
             "minItems": 3,
@@ -108,9 +94,9 @@
               "type": "object",
               "required": ["mesh_size", "raw_max", "robust_value"],
               "properties": {
-                "mesh_size": {"type": "number", "exclusiveMinimum": 0},
-                "raw_max": {"type": "number"},
-                "robust_value": {"type": "number"}
+                "mesh_size": { "type": "number", "exclusiveMinimum": 0 },
+                "raw_max": { "type": "number" },
+                "robust_value": { "type": "number" }
               }
             }
           }
@@ -119,14 +105,15 @@
     },
     "mesh_convergence": {
       "type": "array",
+      "description": "Multi-mesh refinement study samples for primary scalar quantities.",
       "items": {
         "type": "object",
         "required": ["metric", "samples", "criterion_id"],
         "properties": {
-          "metric": {"type": "string"},
-          "unit": {"type": "string"},
-          "region": {"type": "string"},
-          "criterion_id": {"type": "string"},
+          "metric": { "type": "string" },
+          "unit": { "type": "string" },
+          "region": { "type": "string" },
+          "criterion_id": { "type": "string" },
           "samples": {
             "type": "array",
             "minItems": 2,
@@ -134,42 +121,43 @@
               "type": "object",
               "required": ["mesh_size", "value"],
               "properties": {
-                "mesh_size": {"type": "number", "exclusiveMinimum": 0},
-                "value": {"type": "number"}
+                "mesh_size": { "type": "number", "exclusiveMinimum": 0 },
+                "value": { "type": "number" }
               }
             }
           }
         }
       }
+    },
+    "environment_limitations": {
+      "type": "array",
+      "description": "Documented tool or runtime limitations preventing automated extraction.",
+      "items": { "$ref": "#/$defs/environmentLimitation" }
     }
   },
   "$defs": {
+    "vector3": {
+      "type": "array",
+      "description": "Three-component Cartesian vector [x, y, z].",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": { "type": "number" }
+    },
     "environmentLimitation": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "gate_ids",
-        "capability",
-        "reason",
-        "environment",
-        "attempts",
-        "alternative_evidence"
-      ],
+      "required": ["gate_ids", "capability", "reason", "environment", "attempts", "alternative_evidence"],
       "properties": {
-        "gate_ids": {
-          "type": "array",
-          "minItems": 1,
-          "items": {"type": "string", "minLength": 1}
-        },
-        "capability": {"type": "string", "minLength": 1},
-        "reason": {"type": "string", "minLength": 1},
+        "gate_ids": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+        "capability": { "type": "string", "minLength": 1 },
+        "reason": { "type": "string", "minLength": 1 },
         "environment": {
           "type": "object",
           "additionalProperties": true,
           "required": ["abaqus_version", "runtime_mode"],
           "properties": {
-            "abaqus_version": {"type": "string", "minLength": 1},
-            "runtime_mode": {"type": "string", "minLength": 1}
+            "abaqus_version": { "type": "string", "minLength": 1 },
+            "runtime_mode": { "type": "string", "minLength": 1 }
           }
         },
         "attempts": {
@@ -180,24 +168,14 @@
             "additionalProperties": false,
             "required": ["configuration", "result", "diagnostic"],
             "properties": {
-              "configuration": {"type": "string", "minLength": 1},
-              "result": {"type": "string", "minLength": 1},
-              "diagnostic": {"type": "string", "minLength": 1}
+              "configuration": { "type": "string", "minLength": 1 },
+              "result": { "type": "string", "minLength": 1 },
+              "diagnostic": { "type": "string", "minLength": 1 }
             }
           }
         },
-        "alternative_evidence": {
-          "type": "array",
-          "minItems": 1,
-          "items": {"type": "string", "minLength": 1}
-        }
+        "alternative_evidence": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
       }
-    },
-    "vector3": {
-      "type": "array",
-      "minItems": 3,
-      "maxItems": 3,
-      "items": {"type": "number"}
     }
   }
 }

@@ -1,70 +1,56 @@
 # -*- coding: utf-8 -*-
-"""
-Query all submodules under a specified ETABS API module path.
+"""List submodules nested under a given ETABS API module prefix."""
 
-Usage:
-    python scripts/query_submodules.py <module_path>
+from __future__ import annotations
 
-Example:
-    python scripts/query_submodules.py "Code"
-    python scripts/query_submodules.py "Enumeration"
-"""
+import argparse
+import json
+from typing import Optional, Sequence
 
-import os
-import sqlite3
-import sys
-
-DB_PATH = os.path.abspath(
-    os.path.join(os.path.dirname(__file__), "..", "references", "etabs_api.db")
-)
+from _etabs_db import EtabsApiCatalog, configure_utf8_io
 
 
-def connect_db(path):
-    """Connect to SQLite database."""
-    return sqlite3.connect(str(path))
+def _truncate(text: Optional[str], width: int = 56) -> str:
+    cleaned = (text or "").strip().replace("\n", " ")
+    return cleaned if len(cleaned) <= width else cleaned[: width - 3] + "..."
 
 
-def get_submodules(module_path):
-    """Return all submodules under a given module path."""
-    conn = connect_db(DB_PATH)
-    cur = conn.cursor()
-    cur.execute("""
-        SELECT name, path, description
-        FROM modules
-        WHERE path LIKE ? AND path != ?
-        ORDER BY path
-    """, (f"{module_path}/%", module_path))
-    results = cur.fetchall()
-    conn.close()
-    return results
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    configure_utf8_io()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--self-check", action="store_true", help="Print JSON diagnostics.")
+    parser.add_argument("module_path", nargs="?", help='Top-level path, e.g. "Code" or "Enumeration"')
+    args = parser.parse_args(argv)
 
+    catalog = EtabsApiCatalog()
+    if args.self_check or not args.module_path:
+        print(
+            json.dumps(
+                {
+                    "status": "ok",
+                    "self_check": True,
+                    "script": "query_submodules.py",
+                    "stats": catalog.database_stats(),
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 0
 
-def main():
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8")
-
-    if len(sys.argv) < 2:
-        print("Usage: python scripts/query_submodules.py <module_path>")
-        print('Example: python scripts/query_submodules.py "Code"')
-        sys.exit(1)
-
-    module_path = sys.argv[1]
-    submodules = get_submodules(module_path)
-
-    if not submodules:
+    rows = catalog.list_child_modules(args.module_path)
+    if not rows:
         print("No submodules")
-    else:
-        base_depth = module_path.count("/")
-        for name, path, desc in submodules:
-            depth = path.count("/") - 1 - base_depth
-            indent = "  " * depth
-            desc_preview = (desc[:50] + "...") if desc and len(desc) > 50 else (desc or "")
-            if desc_preview:
-                print(f"{indent}- {name} [{path}]")
-                print(f"{indent}  {desc_preview}")
-            else:
-                print(f"{indent}- {name} [{path}]")
+        return 0
+
+    base_depth = args.module_path.count("/")
+    for row in rows:
+        indent = "  " * max(0, row["path"].count("/") - 1 - base_depth)
+        print(f"{indent}- {row['name']} [{row['path']}]")
+        preview = _truncate(row["description"])
+        if preview:
+            print(f"{indent}  {preview}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

@@ -1,96 +1,53 @@
 # -*- coding: utf-8 -*-
-"""List compact member-name groups declared directly by one API type."""
+"""List direct members declared by a Tekla API type grouped by name and overload count."""
+
+from __future__ import annotations
 
 import argparse
 
 from _tekla_db import (
-    KIND_LABELS,
-    add_directory_arguments,
-    add_version_argument,
-    connect_db,
-    directory_window,
-    find_type,
-    kind_from_name,
-    print_directory_meta,
-    resolve_query_version,
-    run_cli,
+    SYMBOL_KINDS,
+    TeklaApiStore,
+    add_common_paging_flags,
+    add_common_version_flag,
+    emit_listing_header,
+    map_member_kind,
+    run_guarded_cli,
+    validate_page_window,
 )
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("type", help="Full type name or an unambiguous short type name")
-    add_version_argument(parser)
-    parser.add_argument(
-        "--kind",
-        required=True,
-        help="method/property/field/event/constructor/operator",
-    )
-    add_directory_arguments(parser)
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("type", help="Full or unambiguous short type name")
+    parser.add_argument("--kind", required=True, help="method/property/field/event/constructor/operator")
+    add_common_version_flag(parser)
+    add_common_paging_flags(parser)
     args = parser.parse_args()
-    limit, offset = directory_window(args.limit, args.offset)
-    contains = (args.contains or "").strip()
-    member_kind = kind_from_name(args.kind)
 
-    conn = connect_db()
-    try:
-        year, bit = resolve_query_version(conn, args.version)
-        type_row = find_type(conn, bit, args.type)
-        if int(type_row["kind"]) == 5:
-            raise ValueError("Use scripts/query_enum_values.py for enumeration types")
-        where = """
-            s.parent_id = ?
-            AND s.kind = ?
-            AND EXISTS (
-                SELECT 1 FROM revisions r
-                WHERE r.symbol_id = s.id AND (r.version_mask & ?) != 0
-            )
-            AND (? = '' OR instr(lower(s.name), lower(?)) > 0)
-        """
-        parameters: tuple[object, ...] = (
-            int(type_row["id"]),
-            member_kind,
-            bit,
-            contains,
-            contains,
-        )
-        grouped = f"""
-            SELECT s.kind, s.name, count(*) AS candidate_count,
-                   CASE WHEN count(*) = 1 THEN min(s.symbol_key) END AS symbol_key
-            FROM symbols s
-            WHERE {where}
-            GROUP BY s.kind, s.name COLLATE NOCASE
-        """
-        total = int(
-            conn.execute(f"SELECT count(*) FROM ({grouped})", parameters).fetchone()[0]
-        )
-        rows = conn.execute(
-            f"""
-            {grouped}
-            ORDER BY name COLLATE NOCASE
-            LIMIT ? OFFSET ?
-            """,
-            (*parameters, limit, offset),
-        ).fetchall()
-    finally:
-        conn.close()
+    limit, offset = validate_page_window(args.limit, args.offset)
+    member_kind = map_member_kind(args.kind)
+    assert member_kind is not None
 
-    label = KIND_LABELS[member_kind]
-    print(f"{label.title()} name directory")
-    print_directory_meta(
-        year=year,
-        parent_key=type_row["symbol_key"],
-        total=total,
-        offset=offset,
-        count=len(rows),
+    store = TeklaApiStore()
+    year, bit = store.resolve_year_bit(args.version)
+    t_row, total, rows = store.list_direct_members(
+        bit, args.type, member_kind, (args.contains or "").strip(), limit, offset
     )
-    for row in rows:
-        count = int(row["candidate_count"])
-        if count == 1:
-            print(f"- {row['name']} ({label}) [{row['symbol_key']}]")
+
+    label = SYMBOL_KINDS[member_kind]
+    print(f"{label.title()} name directory")
+    emit_listing_header(
+        year=year, total=total, offset=offset, shown=len(rows), parent_key=t_row["symbol_key"]
+    )
+    for r in rows:
+        cnt = int(r["candidate_count"])
+        if cnt == 1:
+            print(f"- {r['name']} ({label}) [{r['symbol_key']}]")
         else:
-            print(f"- {row['name']} ({label}, overloads={count})")
+            print(f"- {r['name']} ({label}, overloads={cnt})")
+    return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(run_cli(main))
+    raise SystemExit(run_guarded_cli(main))

@@ -1,364 +1,440 @@
 # -*- coding: utf-8 -*-
-"""Query the official SketchUp Ruby API documentation progressively:
-category -> class -> method.
+"""Offline SketchUp Ruby API catalog browser and signature lookup CLI."""
 
-Usage:
-    python scripts/query_ruby_api.py catalog
-    python scripts/query_ruby_api.py catalog <category>
-    python scripts/query_ruby_api.py class <ClassName> [<ClassName2> ...]
-    python scripts/query_ruby_api.py method <ClassName#method> [...]
-    python scripts/query_ruby_api.py guide <topic_name>
-    python scripts/query_ruby_api.py search <keyword> [--limit N] [--offset N]
-"""
 from __future__ import annotations
 
 import argparse
-from contextlib import closing
 import json
-from pathlib import Path
-import re
 import sqlite3
 import sys
-
-DB_PATH = Path(__file__).resolve().parents[1] / "references" / "sketchup_api.db"
-
-# Rank LayOut APIs behind primary SketchUp modeling classes (shared class names like Page/Style).
-SECONDARY = "Layout::"
-REMOTE_CATEGORIES = {"layout", "ui", "observers", "system"}
-REMOTE_CONSTANTS = re.compile(r"Observer|command IDs|Tool|messagebox|Menu|status_text")
-SEPARATOR = "\n\n" + "-" * 40 + "\n\n"
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 
-def connect_db(path):
-    """Connect to SQLite database."""
-    return sqlite3.connect(str(path))
+DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent / "references" / "sketchup_api.db"
+DEFERRED_CATEGORIES = frozenset({"layout", "ui", "observers", "system"})
 
 
-def connection():
-    conn = connect_db(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA query_only=ON")
-    return conn
+def _parse_json(raw: Optional[str], fallback: Any) -> Any:
+    if not raw:
+        return fallback
+    try:
+        return json.loads(raw)
+    except (ValueError, TypeError):
+        return fallback
 
 
-def secondary(name: str) -> bool:
-    return name.startswith(SECONDARY) or name == "Layout"
+class SketchUpRubyCatalog:
+    """Read-only SQLite wrapper around the SketchUp Ruby API documentation store."""
+
+    def __init__(self, db_path: Optional[Path] = None) -> None:
+        self.db_path = Path(db_path) if db_path else DEFAULT_DB_PATH
+
+    def _connect(self) -> sqlite3.Connection:
+        if not self.db_path.exists():
+            raise FileNotFoundError(f"SketchUp Ruby API database missing: {self.db_path}")
+        conn = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    @staticmethod
+    def _rank_category(category: Optional[str]) -> int:
+        return 1 if (category or "").lower() in DEFERRED_CATEGORIES else 0
+
+    def summary_counts(self) -> Dict[str, int]:
+        with self._connect() as conn:
+            return {
+                "categories": int(conn.execute("SELECT COUNT(*) FROM categories").fetchone()[0]),
+                "classes": int(conn.execute("SELECT COUNT(*) FROM classes").fetchone()[0]),
+                "methods": int(conn.execute("SELECT COUNT(*) FROM methods").fetchone()[0]),
+                "keys": int(conn.execute("SELECT COUNT(*) FROM keys").fetchone()[0]),
+            }
+
+    def list_categories(self) -> List[sqlite3.Row]:
+        with self._connect() as conn:
+            return conn.execute(
+                "SELECT c.id, c.title, c.description, COUNT(cl.name) AS class_count "
+                "FROM categories c LEFT JOIN classes cl ON cl.category = c.id "
+                "GROUP BY c.id ORDER BY c.position, c.id"
+            ).fetchall()
+
+    def list_classes_in_category(self, category: str) -> Optional[Tuple[sqlite3.Row, List[sqlite3.Row]]]:
+        with self._connect() as conn:
+            cat_row = conn.execute(
+                "SELECT id, title, description FROM categories WHERE LOWER(id) = LOWER(?)",
+                (category,),
+            ).fetchone()
+            if not cat_row:
+                return None
+            classes = conn.execute(
+                "SELECT name, kind, title, summary, version FROM classes "
+                "WHERE LOWER(category) = LOWER(?) ORDER BY name",
+                (category,),
+            ).fetchall()
+            return cat_row, classes
+
+    def resolve_class(self, query: str) -> Optional[sqlite3.Row]:
+        with self._connect() as conn:
+            exact = conn.execute(
+                "SELECT * FROM classes WHERE LOWER(name) = LOWER(?) OR LOWER(title) = LOWER(?)",
+                (query, query),
+            ).fetchone()
+            if exact:
+                return exact
+            candidates = conn.execute(
+                "SELECT * FROM classes WHERE name LIKE ? OR title LIKE ?",
+                (f"%{query}%", f"%{query}%"),
+            ).fetchall()
+        if not candidates:
+            return None
+        candidates.sort(
+            key=lambda row: (
+                self._rank_category(row["category"]),
+                0 if row["name"].lower().endswith("::" + query.lower()) else 1,
+                len(row["name"]),
+                row["name"],
+            )
+        )
+        return candidates[0]
+
+    def get_class_details(self, class_name: str) -> Optional[Dict[str, Any]]:
+        cls_row = self.resolve_class(class_name)
+        if not cls_row:
+            return None
+        with self._connect() as conn:
+            keys = conn.execute(
+                "SELECT name, description FROM keys WHERE class_name = ? ORDER BY rowid",
+                (cls_row["name"],),
+            ).fetchall()
+            methods = conn.execute(
+                "SELECT name, scope, summary, version FROM methods "
+                "WHERE class_name = ? ORDER BY scope, name",
+                (cls_row["name"],),
+            ).fetchall()
+        return {"class": cls_row, "keys": keys, "methods": methods}
+
+    def resolve_methods(self, target: str) -> List[sqlite3.Row]:
+        cls_filter: Optional[str] = None
+        scope_filter: Optional[str] = None
+        method_name = target.strip()
+
+        if "#" in method_name:
+            cls_filter, method_name = method_name.split("#", 1)
+            scope_filter = "instance"
+        elif "." in method_name:
+            cls_filter, method_name = method_name.rsplit(".", 1)
+            scope_filter = "class"
+
+        lookup_names = [method_name]
+        if method_name == "new":
+            lookup_names.append("initialize")
+
+        with self._connect() as conn:
+            placeholders = ",".join("?" for _ in lookup_names)
+            sql = (
+                "SELECT m.*, cl.category AS class_category "
+                "FROM methods m JOIN classes cl ON m.class_name = cl.name "
+                f"WHERE LOWER(m.name) IN ({placeholders})"
+            )
+            params: List[Any] = [n.lower() for n in lookup_names]
+            if cls_filter:
+                sql += " AND (LOWER(m.class_name) = LOWER(?) OR m.class_name LIKE ?)"
+                params.extend([cls_filter, f"%::{cls_filter}"])
+            if scope_filter and method_name != "new":
+                sql += " AND LOWER(m.scope) = ?"
+                params.append(scope_filter)
+            rows = conn.execute(sql, params).fetchall()
+
+            if not rows and not cls_filter:
+                rows = conn.execute(
+                    "SELECT m.*, cl.category AS class_category "
+                    "FROM methods m JOIN classes cl ON m.class_name = cl.name "
+                    "WHERE m.name LIKE ? LIMIT 25",
+                    (f"%{method_name}%",),
+                ).fetchall()
+
+        rows.sort(
+            key=lambda row: (
+                self._rank_category(row["class_category"]),
+                0 if cls_filter and row["class_name"].lower() == cls_filter.lower() else 1,
+                row["class_name"],
+                row["name"],
+            )
+        )
+        return rows
+
+    def find_guide(self, name: str) -> List[sqlite3.Row]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM classes WHERE (kind = 'guide' OR LOWER(category) = 'guides') "
+                "AND (LOWER(name) = LOWER(?) OR name LIKE ? OR title LIKE ?)",
+                (name, f"%{name}%", f"%{name}%"),
+            ).fetchall()
+            if rows:
+                return rows
+            return conn.execute(
+                "SELECT * FROM classes WHERE kind = 'guide' OR LOWER(category) = 'guides' ORDER BY name"
+            ).fetchall()
+
+    def search(self, terms: Sequence[str], limit: int = 25, offset: int = 0) -> Dict[str, Any]:
+        tokens = [t.strip() for t in terms if t.strip()]
+        if not tokens:
+            return {"classes": [], "methods": [], "keys": [], "total_methods": 0}
+
+        with self._connect() as conn:
+            cls_where = " AND ".join(
+                "(name LIKE ? OR summary LIKE ? OR overview LIKE ?)" for _ in tokens
+            )
+            cls_params = [pat for t in tokens for pat in (f"%{t}%", f"%{t}%", f"%{t}%")]
+            cls_rows = conn.execute(
+                f"SELECT name, category, kind, summary FROM classes WHERE {cls_where}",
+                cls_params,
+            ).fetchall()
+            cls_rows.sort(key=lambda r: (self._rank_category(r["category"]), r["name"]))
+
+            m_where = " AND ".join(
+                "(m.class_name LIKE ? OR m.name LIKE ? OR m.summary LIKE ? OR m.description LIKE ?)"
+                for _ in tokens
+            )
+            m_params = [pat for t in tokens for pat in (f"%{t}%", f"%{t}%", f"%{t}%", f"%{t}%")]
+            m_rows = conn.execute(
+                "SELECT m.class_name, m.name, m.scope, m.summary, cl.category "
+                f"FROM methods m JOIN classes cl ON m.class_name = cl.name WHERE {m_where}",
+                m_params,
+            ).fetchall()
+            m_rows.sort(
+                key=lambda r: (
+                    self._rank_category(r["category"]),
+                    r["class_name"],
+                    r["name"],
+                )
+            )
+
+            k_where = " AND ".join("(class_name LIKE ? OR name LIKE ? OR description LIKE ?)" for _ in tokens)
+            k_params = [pat for t in tokens for pat in (f"%{t}%", f"%{t}%", f"%{t}%")]
+            k_rows = conn.execute(
+                f"SELECT class_name, name, description FROM keys WHERE {k_where} LIMIT 20",
+                k_params,
+            ).fetchall()
+
+        return {
+            "classes": cls_rows[:limit],
+            "methods": m_rows[offset : offset + limit],
+            "keys": k_rows,
+            "total_methods": len(m_rows),
+        }
 
 
-def ident(row) -> str:
-    return f"{row['class_name']}{'#' if row['scope'] == 'instance' else '.'}{row['name']}"
-
-
-def find_classes(conn, name: str) -> list[sqlite3.Row]:
-    """Match exact full name first; otherwise match trailing class segment."""
-    exact = conn.execute(
-        "SELECT * FROM classes WHERE name = ? COLLATE NOCASE AND kind != 'guide'",
-        (name,),
-    ).fetchall()
-    if exact:
-        return exact
-    rows = conn.execute("SELECT * FROM classes WHERE kind != 'guide'").fetchall()
-    tail = name.casefold().rpartition("::")[2]
-    found = [row for row in rows if row["name"].casefold().rpartition("::")[2] == tail]
-    return sorted(found, key=lambda row: (secondary(row["name"]), row["name"]))
-
-
-def resolve_class(conn, name: str) -> tuple[sqlite3.Row | None, str]:
-    found = find_classes(conn, name)
-    if not found:
-        return None, f"Class or module not found: {name}. Try: search <english_keyword>."
-    primary = [row for row in found if not secondary(row["name"])]
-    if len(found) == 1 or len(primary) == 1:
-        chosen = primary[0] if primary else found[0]
-        others = [row["name"] for row in found if row["name"] != chosen["name"]]
-        note = f" (other matches exist: {', '.join(others)}; specify full name if needed)" if others else ""
-        return chosen, note
-    return None, f"Multiple classes match '{name}': {', '.join(row['name'] for row in found)}. Specify the full name."
-
-
-def lineage(conn, cls: sqlite3.Row) -> list[str]:
-    """Return class itself, superclass chain, and included mixins present in DB."""
-    names = [cls["name"]] + json.loads(cls["ancestors"]) + json.loads(cls["includes"])
-    return [name for name in names if conn.execute("SELECT 1 FROM classes WHERE name = ?", (name,)).fetchone()]
-
-
-def split_target(target: str, name: str | None) -> tuple[str | None, str, str | None]:
-    """Parse 'Face#pushpull', 'Sketchup.active_model', or ('Face', 'pushpull')."""
-    if name:
-        return target, name, None
-    match = re.fullmatch(r"(.+?)(#|\.)([^#.]+)", target)
-    if match and not re.fullmatch(r"\d+", match.group(3)):
-        return match.group(1), match.group(3), "instance" if match.group(2) == "#" else "class"
-    return None, target, None
-
-
-def cmd_catalog(conn, category: str | None) -> str:
-    if not category:
-        rows = conn.execute("""SELECT k.id, k.title, k.description, count(c.name) AS total FROM categories k
-                               LEFT JOIN classes c ON c.category = k.id GROUP BY k.id ORDER BY k.position""").fetchall()
-        lines = [f"{row['id']} - {row['title']}: {row['description']} ({row['total']} entries)" for row in rows]
-        return "\n".join(lines + ["Next: catalog <category>, e.g. catalog entities"])
-    row = conn.execute("SELECT * FROM categories WHERE id = ? COLLATE NOCASE", (category,)).fetchone()
-    if row is None:
-        ids = [r["id"] for r in conn.execute("SELECT id FROM categories ORDER BY position")]
-        return f"Category not found: {category}. Available categories: {', '.join(ids)}"
-    rows = conn.execute("SELECT name, kind, summary, version FROM classes WHERE category = ? ORDER BY name",
-                        (row["id"],)).fetchall()
-    lines = [f"{row['id']} - {row['title']}: {row['description']}", ""]
-    lines += [f"{item['name']} - {item['summary']}" + (f" ({item['version']})" if item["version"] else "") for item in rows]
-    hint = "guide <topic>" if row["id"] == "guides" else "class <ClassName>, e.g. class " + rows[0]["name"].rpartition("::")[2]
-    return "\n".join(lines + ["", f"Next: {hint}"])
-
-
-def stem(token: str) -> str:
-    """Lightweight suffix stemming for keyword search."""
-    for suffix in ("ing", "es", "ed", "e", "s"):
-        if token.endswith(suffix) and len(token) - len(suffix) >= 4:
-            return token[:-len(suffix)]
-    return token
-
-
-def cmd_search(conn, keyword: str, limit: int, offset: int) -> str:
-    term = " ".join(keyword.casefold().split())
-    if not term:
-        raise SystemExit("search requires at least one keyword")
-    tokens = [stem(token) for token in re.split(r"[\s_]+", term.replace("::", " ").replace("#", " ")) if token]
-
-    def has_all(text: str) -> bool:
-        text = text.casefold()
-        return all(token in text for token in tokens)
-
-    def hits(text: str) -> int:
-        text = text.casefold()
-        return sum(text.count(token) for token in tokens)
-
-    found = []
-    categories = {}
-    for row in conn.execute("SELECT name, kind, title, summary, overview, constants, category FROM classes"):
-        name = row["name"].casefold()
-        categories[row["name"]] = row["category"]
-        remote = secondary(row["name"]) or row["category"] in REMOTE_CATEGORIES
-        for group in json.loads(row["constants"]):
-            for constant in group["names"]:
-                folded = constant.casefold()
-                score = 0 if term == folded else 1 if has_all(folded) else None
-                if score is None:
-                    continue
-                written = constant if row["name"] == "TopLevel" else f"{row['name']}::{constant}"
-                where = "top-level constant (no module prefix)" if row["name"] == "TopLevel" else f"constant of {row['name']}"
-                far = remote or bool(REMOTE_CONSTANTS.search(group["group"]))
-                if far and score == 1:
-                    score = 4
-                found.append((score, far, 0, len(folded), written, f"constant {written} - {where} ({group['group']})"))
-        if term in (name, name.rpartition("::")[2]):
-            score, rank = 0, len(name)
-        elif has_all(name.replace("::", "")) or has_all(row["title"]):
-            score, rank = 1, len(name)
-        elif has_all(row["overview"]):
-            score, rank = 4, -hits(row["overview"])
-        else:
-            continue
-        label = f"guide {row['name']}" if row["kind"] == "guide" else f"{row['kind']} {row['name']}"
-        found.append((score, remote, 0, rank, row["name"], f"{label} - {row['summary']}"))
-
-    for row in conn.execute("SELECT class_name, name, description FROM keys"):
-        written = f'{row["class_name"].rpartition("::")[2]}["{row["name"]}"]'
-        folded = row["name"].casefold()
-        if term == folded:
-            score, rank = 0, len(folded)
-        elif has_all(folded):
-            score, rank = 1, len(folded)
-        elif has_all(row["description"]):
-            score, rank = 3, -hits(row["description"])
-        else:
-            continue
-        found.append((score, False, 1, rank, written, f"key {written} - {row['description']}"))
-
-    for row in conn.execute("SELECT class_name, name, scope, summary, description, tags, version FROM methods"):
-        full = ident(row).casefold()
-        name = row["name"].casefold()
-        if term in (name, full) or full.endswith("::" + term):
-            score, rank = 0, len(name)
-        elif has_all(name):
-            score, rank = 1, len(name)
-        elif len(tokens) > 1 and has_all(full):
-            score, rank = 2, len(name)
-        elif has_all(row["summary"]):
-            score, rank = 3, -hits(row["summary"])
-        elif has_all(row["description"] + " " + row["tags"]):
-            score, rank = 4, -hits(row["description"] + " " + row["tags"])
-        else:
-            continue
-        remote = (secondary(row["class_name"]) or categories.get(row["class_name"]) in REMOTE_CATEGORIES
-                  or row["summary"].startswith("Deprecated"))
-        found.append((score, remote, 1, rank, ident(row),
-                      f"{ident(row)} - {row['summary']}" + (f" ({row['version']})" if row["version"] else "")))
-
-    found.sort(key=lambda item: item[:5])
-    page = found[offset:offset + limit]
-    if not page:
-        return "No results found. Try broader English keywords such as shadow, section, material, edge, or camera."
-    lines = [item[-1] for item in page]
-    if offset + limit < len(found):
-        lines.append(f"... {len(found)} total results; pass --offset {offset + limit} to see more")
-    lines.append("Details: method <ClassName#method> or class <ClassName>")
-    return "\n".join(lines)
-
-
-def cmd_class(conn, name: str) -> str:
-    cls, note = resolve_class(conn, name)
-    if cls is None:
-        return note
-    category = conn.execute("SELECT title FROM categories WHERE id = ?", (cls["category"],)).fetchone()
-    lines = [f"{cls['kind']} {cls['name']}" + (f" < {cls['superclass']}" if cls["superclass"] else "")
-             + (f" ({cls['version']})" if cls["version"] else "") + note,
-             f"Category: {cls['category']} {category['title']}"]
-    includes = json.loads(cls["includes"])
-    if includes:
-        lines.append(f"Mixins: {', '.join(includes)}")
-    if cls["overview"]:
-        lines += ["", cls["overview"]]
-    keys = conn.execute("SELECT name, description FROM keys WHERE class_name = ? ORDER BY rowid", (cls["name"],)).fetchall()
-    if keys:
-        lines += ["", "Setting Keys Reference (verified notes on key behavior and UI mappings):"]
-        lines += [f"  {row['name']} - {row['description']}" for row in keys]
-    for group in json.loads(cls["constants"]):
-        lines += ["", f"Constants ({group['group']}): {', '.join(group['names'])}"]
-    for scope, title in (("class", "Class Methods"), ("instance", "Instance Methods")):
-        rows = conn.execute("SELECT * FROM methods WHERE class_name = ? AND scope = ? ORDER BY name",
-                            (cls["name"], scope)).fetchall()
-        if rows:
-            lines += ["", f"{title}:"]
-            lines += [f"  {'#' if scope == 'instance' else '.'}{row['name']} - {row['summary']}"
-                      + (f" ({row['version']})" if row["version"] else "") for row in rows]
-    for ancestor in lineage(conn, cls)[1:]:
-        names = [row["name"] for row in conn.execute(
-            "SELECT name FROM methods WHERE class_name = ? AND scope = 'instance' ORDER BY name", (ancestor,))]
-        if names:
-            lines += ["", f"Inherited from {ancestor}: {', '.join(names)}"]
-    return "\n".join(lines + ["", f"Next: method {cls['name'].rpartition('::')[2]}#<method>"])
-
-
-def cmd_method(conn, target: str, name: str | None) -> str:
-    class_name, method_name, scope = split_target(target, name)
-    if method_name == "new" and scope == "class":
-        method_name, scope = "initialize", "instance"
-    if class_name is None:
-        rows = conn.execute("SELECT * FROM methods WHERE name = ? ORDER BY class_name", (method_name,)).fetchall()
-        if not rows:
-            return f"Method not found: {method_name}. Try: search {method_name}."
-        if len(rows) > 1:
-            rows = sorted(rows, key=lambda row: (secondary(row["class_name"]), row["class_name"]))
-            return "Multiple classes define this method; specify ClassName#method:\n" + "\n".join(
-                f"{ident(row)} - {row['summary']}" for row in rows)
-        return render_method(rows[0], "")
-    cls, note = resolve_class(conn, class_name)
-    if cls is None:
-        return note
-    for owner in lineage(conn, cls):
-        sql = "SELECT * FROM methods WHERE class_name = ? AND name = ?" + (" AND scope = ?" if scope else "")
-        rows = conn.execute(sql, (owner, method_name, scope) if scope else (owner, method_name)).fetchall()
-        if rows:
-            inherited = f" ({cls['name']} inherits from {owner})" if owner != cls["name"] else ""
-            return "\n\n".join(render_method(row, inherited + note) for row in rows)
-    return f"Method {method_name} not found on {cls['name']} or its ancestors. Run: class {cls['name']}."
-
-
-def render_tags(tags: dict) -> list[str]:
-    lines = []
-    for key, title in (("parameters", "Parameters"), ("options", "Options Hash"), ("yield_parameters", "Yield Parameters")):
-        items = tags.get(key, [])
-        if items:
-            lines.append(f"{title}:")
-        for item in items:
-            text = f"  {item.get('name', '')}"
-            if item.get("types"):
-                text += f" ({item['types']})"
-            if item.get("default"):
-                text += f" default={item['default']}"
-            if item.get("description"):
-                text += f" - {item['description']}"
-            lines.append(text)
-    for key, title in (("returns", "Returns"), ("raises", "Raises"), ("yields", "Yields")):
-        for item in tags.get(key, []):
-            lines.append(f"{title}: {item.get('types', '')}" + (f" - {item['description']}" if item.get("description") else ""))
-    for note in tags.get("notes", []):
-        lines.append(f"Note: {note}")
-    for bug in tags.get("known_bugs", []):
-        lines.append(f"Known issue: {bug.get('description', '')}")
-    if tags.get("deprecated"):
-        lines.append(f"Deprecated: {tags['deprecated']}")
-    if tags.get("see_also"):
-        lines.append("See also: " + ", ".join(item.get("description", item.get("name", "")) for item in tags["see_also"]))
-    for example in tags.get("examples", []):
-        lines += [f"Example{': ' + example['title'] if example.get('title') else ''}", f"```ruby\n{example['code']}\n```"]
-    return lines
-
-
-def render_method(row, note: str) -> str:
-    lines = [ident(row) + note, *json.loads(row["signatures"])]
+def _format_method(row: sqlite3.Row) -> str:
+    delimiter = "." if row["scope"] == "class" else "#"
+    header = f"### {row['class_name']}{delimiter}{row['name']}"
     if row["version"]:
-        lines.append(f"Minimum version: {row['version']}")
-    if row["description"]:
-        lines += ["", row["description"]]
-    tags = render_tags(json.loads(row["tags"]))
-    if tags:
-        lines += [""] + tags
-    for overload in json.loads(row["overloads"]):
-        lines += ["", f"-- Overload: {overload['signature']}"]
-        if overload["description"]:
-            lines.append(overload["description"])
-        lines += render_tags(overload["tags"])
+        header += f" (SketchUp {row['version']}+)"
+    lines = [header]
+
+    sigs = _parse_json(row["signatures"], [])
+    if sigs:
+        lines.append("\n```ruby\n" + "\n".join(str(s) for s in sigs) + "\n```")
+    if row["summary"]:
+        lines.append(f"\n{row['summary'].strip()}")
+    if row["description"] and row["description"].strip() != (row["summary"] or "").strip():
+        lines.append(f"\n{row['description'].strip()}")
+
+    tags = _parse_json(row["tags"], [])
+    overloads = _parse_json(row["overloads"], [])
+    if overloads and isinstance(overloads, list):
+        for idx, ov in enumerate(overloads, 1):
+            lines.append(f"\nOverload {idx}:")
+            if isinstance(ov, dict):
+                if ov.get("signature"):
+                    lines.append(f"  `{ov['signature']}`")
+                if ov.get("docstring"):
+                    lines.append(f"  {ov['docstring']}")
+                for tag in ov.get("tags") or []:
+                    if isinstance(tag, dict):
+                        lines.append(f"  - @{tag.get('name', 'tag')} {tag.get('text', '')}".strip())
+    elif tags and isinstance(tags, list):
+        lines.append("\nParameters / Return Tags:")
+        for tag in tags:
+            if isinstance(tag, dict):
+                name_part = f" `{tag['name']}`" if tag.get("name") else ""
+                type_part = f" ({', '.join(tag['types'])})" if tag.get("types") else ""
+                text_part = f": {tag['text']}" if tag.get("text") else ""
+                lines.append(f"- @{tag.get('tag', 'tag')}{name_part}{type_part}{text_part}")
     return "\n".join(lines)
 
 
-def cmd_guide(conn, name: str) -> str:
-    row = conn.execute("SELECT * FROM classes WHERE kind = 'guide' AND name = ? COLLATE NOCASE", (name,)).fetchone()
-    return row["overview"] if row else f"Topic not found: {name}. Run: catalog guides."
+def _format_class(bundle: Dict[str, Any]) -> str:
+    cls_row = bundle["class"]
+    lines = [f"# {cls_row['name']} [{cls_row['category']} / {cls_row['kind']}]"]
+    if cls_row["version"]:
+        lines.append(f"Since: SketchUp {cls_row['version']}")
+    if cls_row["superclass"]:
+        lines.append(f"Superclass: `{cls_row['superclass']}`")
+    includes = _parse_json(cls_row["includes"], [])
+    if includes:
+        lines.append(f"Included Modules: {', '.join(f'`{inc}`' for inc in includes)}")
+    if cls_row["summary"]:
+        lines.append(f"\n{cls_row['summary'].strip()}")
+    if cls_row["overview"]:
+        lines.append(f"\n## Overview\n{cls_row['overview'].strip()}")
+
+    constants = _parse_json(cls_row["constants"], [])
+    if constants:
+        lines.append("\n## Constants")
+        if isinstance(constants, dict):
+            for group, items in constants.items():
+                lines.append(f"- **{group}**: {', '.join(map(str, items)) if isinstance(items, list) else items}")
+        elif isinstance(constants, list):
+            for entry in constants:
+                if isinstance(entry, dict):
+                    lines.append(f"- **{entry.get('group', 'Constants')}**: {', '.join(map(str, entry.get('names', [])))}")
+                else:
+                    lines.append(f"- {entry}")
+
+    keys = bundle["keys"]
+    if keys:
+        lines.append("\n## Setting Keys Reference")
+        for key_row in keys:
+            lines.append(f"- `{key_row['name']}`: {(key_row['description'] or '').strip()}")
+
+    methods = bundle["methods"]
+    if methods:
+        lines.append(f"\n## Methods ({len(methods)})")
+        for scope_label in ("class", "instance"):
+            scoped = [m for m in methods if m["scope"] == scope_label]
+            if not scoped:
+                continue
+            marker = "." if scope_label == "class" else "#"
+            lines.append(f"\n### {scope_label.capitalize()} Methods")
+            for m in scoped:
+                summary = (m["summary"] or "").strip().replace("\n", " ")
+                ver = f" [SU {m['version']}+]" if m["version"] else ""
+                lines.append(f"- `{marker}{m['name']}`{ver}: {summary}")
+    return "\n".join(lines)
 
 
-def main(argv=None) -> None:
-    parser = argparse.ArgumentParser(
-        description=__doc__.splitlines()[0],
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="\n".join(__doc__.splitlines()[2:]),
-    )
-    commands = parser.add_subparsers(dest="command", required=True)
-    catalog = commands.add_parser("catalog", help="List top categories, or classes within a category")
-    catalog.add_argument("category", nargs="?", help="e.g. entities, components, geom")
-    search = commands.add_parser("search", help="Keyword search across methods, classes, setting keys, and guides")
-    search.add_argument("keyword", nargs="+")
-    search.add_argument("--limit", type=int, default=20)
-    search.add_argument("--offset", type=int, default=0)
-    cls = commands.add_parser("class", help="Show overview, constants, and method list for one or more classes")
-    cls.add_argument("names", nargs="+", help="e.g. Face, Sketchup::Face, Geom::Transformation")
-    method = commands.add_parser("method", help="Show detailed method signatures, options, returns, and examples")
-    method.add_argument("targets", nargs="+", help="e.g. Face#pushpull, Sketchup.active_model, or Face pushpull")
-    guide = commands.add_parser("guide", help="Show full text of a specialty guide topic")
-    guide.add_argument("name", help="e.g. exporter_options (list topics with: catalog guides)")
+def _configure_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
 
+
+def run_self_check(catalog: SketchUpRubyCatalog) -> Dict[str, Any]:
+    counts = catalog.summary_counts()
+    face_details = catalog.get_class_details("Sketchup::Face") or catalog.get_class_details("Face")
+    return {
+        "status": "ok",
+        "self_check": True,
+        "db_path": str(catalog.db_path),
+        "counts": counts,
+        "sample_class": face_details["class"]["name"] if face_details else None,
+        "sample_methods": len(face_details["methods"]) if face_details else 0,
+    }
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Browse offline SketchUp Ruby API docs.")
+    parser.add_argument("--self-check", action="store_true", help="Print JSON database health report.")
+    sub = parser.add_subparsers(dest="command")
+
+    p_cat = sub.add_parser("catalog", help="List categories or classes in a category.")
+    p_cat.add_argument("category", nargs="?", default=None)
+
+    p_cls = sub.add_parser("class", help="Show overview, keys, and methods for one or more classes.")
+    p_cls.add_argument("names", nargs="+")
+
+    p_meth = sub.add_parser("method", help="Show method signatures and tags.")
+    p_meth.add_argument("targets", nargs="+")
+
+    p_guide = sub.add_parser("guide", help="Read an API reference guide topic.")
+    p_guide.add_argument("name", nargs="*", default=[""])
+
+    p_search = sub.add_parser("search", help="Keyword search across classes, methods, and setting keys.")
+    p_search.add_argument("terms", nargs="+")
+    p_search.add_argument("--limit", type=int, default=20)
+    p_search.add_argument("--offset", type=int, default=0)
+    return parser
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    _configure_stdio()
+    parser = build_parser()
     args = parser.parse_args(argv)
-    if getattr(args, "limit", 1) <= 0 or getattr(args, "offset", 0) < 0:
-        parser.error("limit must be positive and offset cannot be negative")
-    with closing(connection()) as conn:
-        if args.command == "catalog":
-            print(cmd_catalog(conn, args.category))
-        elif args.command == "search":
-            print(cmd_search(conn, " ".join(args.keyword), args.limit, args.offset))
-        elif args.command == "class":
-            print(SEPARATOR.join(cmd_class(conn, name) for name in args.names))
-        elif args.command == "method":
-            targets = args.targets
-            if len(targets) == 2 and not any(mark in "".join(targets) for mark in "#."):
-                pairs = [(targets[0], targets[1])]
+    catalog = SketchUpRubyCatalog()
+
+    if args.self_check or args.command is None:
+        print(json.dumps(run_self_check(catalog), ensure_ascii=False))
+        return 0
+
+    if args.command == "catalog":
+        if not args.category:
+            for row in catalog.list_categories():
+                desc = (row["description"] or "").strip()
+                print(f"- {row['id']} ({row['class_count']} entries): {row['title']} — {desc}")
+            return 0
+        loaded = catalog.list_classes_in_category(args.category)
+        if not loaded:
+            print(f"Category '{args.category}' not found.")
+            return 1
+        cat_row, classes = loaded
+        print(f"# Category `{cat_row['id']}` — {cat_row['title']}")
+        for c in classes:
+            print(f"- {c['name']} ({c['kind']}): {(c['summary'] or '').strip()}")
+        return 0
+
+    if args.command == "class":
+        blocks = []
+        for cls_query in args.names:
+            details = catalog.get_class_details(cls_query)
+            if not details:
+                blocks.append(f"Class '{cls_query}' not found.")
             else:
-                pairs = [(target, None) for target in targets]
-            print(SEPARATOR.join(cmd_method(conn, target, name) for target, name in pairs))
-        else:
-            print(cmd_guide(conn, args.name))
+                blocks.append(_format_class(details))
+        print("\n\n---\n\n".join(blocks))
+        return 0
+
+    if args.command == "method":
+        blocks = []
+        for target in args.targets:
+            rows = catalog.resolve_methods(target)
+            if not rows:
+                blocks.append(f"Method '{target}' not found.")
+            else:
+                blocks.extend(_format_method(row) for row in rows[:8])
+        print("\n\n---\n\n".join(blocks))
+        return 0
+
+    if args.command == "guide":
+        query = " ".join(args.name).strip()
+        rows = catalog.find_guide(query)
+        if not rows:
+            print("No API guides found.")
+            return 1
+        for r in rows[:3]:
+            print(f"# {r['name']} — {r['title']}\n\n{(r['overview'] or r['summary'] or '').strip()}\n")
+        return 0
+
+    if args.command == "search":
+        res = catalog.search(args.terms, limit=args.limit, offset=args.offset)
+        print(f"Search results for: {' '.join(args.terms)} (methods matched: {res['total_methods']})")
+        if res["classes"]:
+            print("\nClasses / Guides:")
+            for r in res["classes"]:
+                print(f"- {r['name']} [{r['category']}]: {(r['summary'] or '').strip()}")
+        if res["methods"]:
+            print("\nMethods:")
+            for r in res["methods"]:
+                sep = "." if r["scope"] == "class" else "#"
+                print(f"- {r['class_name']}{sep}{r['name']} [{r['category']}]: {(r['summary'] or '').strip()}")
+        if res["keys"]:
+            print("\nSetting Keys:")
+            for r in res["keys"]:
+                print(f"- {r['class_name']}[{r['name']}]: {(r['description'] or '').strip()}")
+        return 0
+
+    return 0
 
 
 if __name__ == "__main__":
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8")
-    main()
+    raise SystemExit(main())

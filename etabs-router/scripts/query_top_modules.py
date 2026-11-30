@@ -1,47 +1,41 @@
 # -*- coding: utf-8 -*-
-"""
-Query all top-level modules in the ETABS API database.
+"""List top-level module groups in the bundled ETABS API database."""
 
-Usage:
-    python scripts/query_top_modules.py
-"""
+from __future__ import annotations
 
-import os
-import sqlite3
+import argparse
+import json
+from typing import Optional, Sequence
 
-DB_PATH = os.path.abspath(
-    os.path.join(os.path.dirname(__file__), "..", "references", "etabs_api.db")
-)
+from _etabs_db import EtabsApiCatalog, configure_utf8_io
 
 
-def connect_db(path):
-    """Connect to SQLite database."""
-    return sqlite3.connect(str(path))
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    configure_utf8_io()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--self-check", action="store_true", help="Print JSON database health report.")
+    args = parser.parse_args(argv)
 
+    catalog = EtabsApiCatalog()
+    if args.self_check:
+        groups = catalog.list_root_groups()
+        print(
+            json.dumps(
+                {
+                    "status": "ok",
+                    "self_check": True,
+                    "group_count": len(groups),
+                    "stats": catalog.database_stats(),
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 0
 
-def get_top_modules():
-    """Return all distinct top-level module groups."""
-    conn = connect_db(DB_PATH)
-    cur = conn.cursor()
-    cur.execute("""
-        SELECT DISTINCT
-            CASE
-                WHEN instr(path, '/') > 0 THEN substr(path, 1, instr(path, '/') - 1)
-                ELSE path
-            END AS group_name
-        FROM modules
-        ORDER BY group_name
-    """)
-    modules = [row[0] for row in cur.fetchall()]
-    conn.close()
-    return modules
-
-
-def main():
-    modules = get_top_modules()
-    for name in modules:
-        print(f"- {name}")
+    for group in catalog.list_root_groups():
+        print(f"- {group}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

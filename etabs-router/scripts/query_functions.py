@@ -1,86 +1,56 @@
 # -*- coding: utf-8 -*-
-"""
-Query functions directly contained in a specified ETABS API module.
+"""List functions exposed by a specific ETABS API module path."""
 
-Usage:
-    python scripts/query_functions.py <module_path> [--limit N]
+from __future__ import annotations
 
-Example:
-    python scripts/query_functions.py cFrameObj
-    python scripts/query_functions.py cFrameObj --limit 20
-"""
+import argparse
+import json
+from typing import Optional, Sequence
 
-import os
-import sqlite3
-import sys
-
-DB_PATH = os.path.abspath(
-    os.path.join(os.path.dirname(__file__), "..", "references", "etabs_api.db")
-)
+from _etabs_db import EtabsApiCatalog, configure_utf8_io
 
 
-def connect_db(path):
-    """Connect to SQLite database."""
-    return sqlite3.connect(str(path))
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    configure_utf8_io()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--self-check", action="store_true", help="Print JSON diagnostics.")
+    parser.add_argument("--limit", type=int, default=None, help="Maximum rows to print.")
+    parser.add_argument("module_path", nargs="?", help='Module path, e.g. "cFrameObj"')
+    args = parser.parse_args(argv)
 
+    catalog = EtabsApiCatalog()
+    if args.self_check or not args.module_path:
+        print(
+            json.dumps(
+                {
+                    "status": "ok",
+                    "self_check": True,
+                    "script": "query_functions.py",
+                    "stats": catalog.database_stats(),
+                },
+                ensure_ascii=False,
+            )
+        )
+        return 0
 
-def get_module_functions(module_path, limit=None):
-    """Return functions directly belonging to module_path."""
-    conn = connect_db(DB_PATH)
-    cur = conn.cursor()
-    if limit:
-        cur.execute("""
-            SELECT f.name, f.purpose, f.syntax
-            FROM functions f
-            JOIN modules m ON f.module_id = m.id
-            WHERE m.path = ?
-            ORDER BY f.name
-            LIMIT ?
-        """, (module_path, limit))
-    else:
-        cur.execute("""
-            SELECT f.name, f.purpose, f.syntax
-            FROM functions f
-            JOIN modules m ON f.module_id = m.id
-            WHERE m.path = ?
-            ORDER BY f.name
-        """, (module_path,))
-    functions = cur.fetchall()
-    conn.close()
-    return functions
-
-
-def main():
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(encoding="utf-8")
-
-    if len(sys.argv) < 2:
-        print("Usage: python scripts/query_functions.py <module_path> [--limit N]")
-        print('Example: python scripts/query_functions.py "cFrameObj"')
-        sys.exit(1)
-
-    module_path = sys.argv[1]
-    limit = None
-    if "--limit" in sys.argv:
-        limit_idx = sys.argv.index("--limit")
-        if limit_idx + 1 < len(sys.argv):
-            limit = int(sys.argv[limit_idx + 1])
-
-    functions = get_module_functions(module_path, limit)
-    print(f"Module '{module_path}' functions:")
-    if not functions:
+    rows = catalog.list_module_functions(args.module_path, limit=args.limit)
+    print(f"Module '{args.module_path}' functions:")
+    if not rows:
         print("  (None found)")
+        return 0
+
+    for row in rows:
+        print(f"- {row['name']}")
+        purpose = (row["purpose"] or "").strip().replace("\n", " ")
+        if purpose:
+            print(f"  {purpose[:77] + '...' if len(purpose) > 80 else purpose}")
+
+    if args.limit is not None and len(rows) == args.limit:
+        print(f"\n(Showing first {args.limit}; more may be available)")
     else:
-        for name, purpose, syntax in functions:
-            print(f"- {name}")
-            if purpose:
-                purpose_line = purpose[:80] + "..." if len(purpose) > 80 else purpose
-                print(f"  {purpose_line}")
-        if limit and len(functions) == limit:
-            print(f"\n(Showing first {limit}; more may be available)")
-        else:
-            print(f"\nTotal: {len(functions)} functions")
+        print(f"\nTotal: {len(rows)} functions")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

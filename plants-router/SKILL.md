@@ -3,154 +3,129 @@ name: plants
 version: 1.0.6
 display_name: PlantS
 display_name_en: PlantS
-description: Controls 3D industrial plant and structural design environments via MCP channels. Supports automated modeling, querying, and batch updates for beams, columns, bracings, isolated foundations, and multi-span industrial conveyor corridors.
-description_zh: Controls 3D industrial plant and structural design environments via MCP channels. Supports automated modeling, querying, and batch updates for beams, columns, bracings, isolated foundations, and multi-span industrial conveyor corridors.
-description_en: Controls 3D industrial plant and structural design environments via MCP channels. Supports automated modeling, querying, and batch updates for beams, columns, bracings, isolated foundations, and multi-span industrial conveyor corridors.
+description: Automates 3D industrial plant structures through PlantS MCP tools—covering structural framing, bracing, sections, materials, isolated footings, and parametric steel conveyor corridors.
+description_zh: Automates 3D industrial plant structures through PlantS MCP tools—covering structural framing, bracing, sections, materials, isolated footings, and parametric steel conveyor corridors.
+description_en: Automates 3D industrial plant structures through PlantS MCP tools—covering structural framing, bracing, sections, materials, isolated footings, and parametric steel conveyor corridors.
 license: Apache-2.0
 ---
 
-# PlantS Structural Modeling & Automation Guide
+# PlantS Structural Modeling & Conveyor Corridor Automation
 
-Controls 3D industrial building and plant structural engineering environments through MCP channels to create, inspect, and update structural beams, columns, bracings, sections, materials, foundations, and multi-bay conveyor corridors.
+Use the PlantS MCP execution environment to inspect, construct, and update 3D industrial plant frames—beams, columns, bracings, cross-sections, material grades, isolated foundations, and multi-bay conveyor trusses.
 
-## Core Execution Workflow: Connect -> Lookup -> Execute
+## Standard Three-Phase Workflow
 
-Always follow this three-stage sequence strictly:
+Operate exclusively in three ordered phases: **Connect -> Discover API -> Execute**.
 
-### Step 1: Connect to PlantS MCP
+### 1. Open or Attach to a Session
 
-Before calling any PlantS modeling operation, establish the MCP connection inside the Python execution environment:
+Establish the MCP bridge before issuing any PlantS call:
 
 ```python
-result = connect_to_plants()
-print(result)
+connected = connect_to_plants()
+print(connected)  # Expect True
 ```
 
-Returning `True` indicates an active connection.
-- **Auto-Discovery & Reuse**: If no executable or project path is specified, the runtime reuses an already running PlantS instance with an active MCP channel; otherwise, it discovers the local PlantS installation and copies `Interface\P3DTemplate\temp.p3d` into the current workspace before launching.
-- **Explicit Executable or Project Path**:
+- **Default attach / launch**: Calling `connect_to_plants()` without arguments reuses any active PlantS instance exposing an MCP endpoint, or locates the installed executable and opens a workspace copy of `Interface\P3DTemplate\temp.p3d`.
+- **Explicit target paths**:
 
 ```python
-result = connect_to_plants(
+connected = connect_to_plants(
     exe_path=r"C:\Program Files\PlantS\PlantS.exe",
     project_path=r"C:\Projects\sample.p3d",
 )
-print(result)
+print(connected)
 ```
 
-- If only `exe_path` is provided, an already running instance of that executable is reused if available.
-- If only `project_path` is provided, the discovered executable opens that project file.
+Passing only `exe_path` attaches to a running process of that binary when present; passing only `project_path` launches the discovered binary with that `.p3d` file. Once `connect_to_plants()` succeeds, PlantS tool functions are bound into global scope and `MCP_Connected` summarizes injected categories (`func_type`) and call signatures.
 
-Once connected:
-1. All PlantS MCP modeling functions are injected directly into the active Python execution namespace.
-2. A connection summary (`MCP_Connected`) lists available function categories (`func_type`) and injected parameter schemas.
+### 2. Discover Available Functions (`function_search`)
 
-### Step 2: Dynamic Function Lookup (`function_search`)
+Inspect live function categories and signatures with the injected `function_search` helper before writing modeling calls:
 
-After connecting, query available functions with the injected `function_search` helper. First inspect the exact `func_type` strings listed in the `MCP_Connected` connection brief or returned by `function_search(action="GetType")`. Common PlantS functional groups cover:
-- Element Creation (Create category from `GetType()`)
-- Element Modification (Modify category from `GetType()`)
-- Element Query (Query category from `GetType()`)
-- Cross-Section Definitions (Section category from `GetType()`)
-- Isolated Footing Profiles & Sections (Isolated foundation categories from `GetType()`)
-
-**Discover Categories and List Function Names**:
 ```python
-categories = function_search(action="GetType")
-print(categories)
-# Use the matching create/modify/section category string returned by GetType()
+# Enumerate registered functional categories from MCP_Connected / GetType
+func_types = function_search(action="GetType")
+print(func_types)
+
+# List function names within a target category (Create, Modify, Query, Section, Isolated Foundation)
 print(function_search(action="GetName", func_type=create_category))
-```
 
-**Inspect Detailed Parameter Signatures**:
-```python
+# Retrieve exact parameter schemas for planned calls
 print(function_search(action="GetDescription", func_type=create_category, func_names=["CreateBeam"]))
 ```
 
-**Lookup Strategy**:
-- Retrieve required function contracts upfront during task planning; avoid repetitive micro-queries inside loops.
-- If 3 consecutive lookups fail to uncover needed capability, report the MCP gap clearly instead of guessing API names.
+Query needed contracts up front once per task rather than polling inside tight loops. If three consecutive lookups do not expose a required capability, stop and report the missing MCP operation rather than inventing undocumented APIs.
 
-### Step 3: Script Assembly and Execution
+### 3. Build and Run Geometry Scripts
 
-- Functions discovered via `function_search` are already injected into the global execution namespace; **never** import them manually.
-- Only values printed via `print()` are returned to the caller.
-- Default geometric units are millimeters (`mm`), with 3D points expressed as `[x, y, z]`.
-- `DataKeyRef` references follow the dictionary structure `{"class_id": "...", "data_id": "..."}` with string identifiers.
+- **No imports for injected calls**: Discovered MCP functions are pre-bound in the global namespace.
+- **Explicit output**: Only `print()` output is returned back from the runtime.
+- **Coordinate system & units**: Coordinates are 3D millimeter lists `[x, y, z]`.
+- **Entity references (`DataKeyRef`)**: Returned handles are plain Python `dict` objects shaped as `{"class_id": "...", "data_id": "..."}`—use key lookup (`beam["beam_key"]["data_id"]`), never attribute access (`.beam_key` or `.model_dump()`).
 
 ```python
-result = CreateBeam(start_point=[0, 0, 0], end_point=[6000, 0, 0])
-print(result)
+beam_res = CreateBeam(start_point=[0, 0, 0], end_point=[6000, 0, 0])
+beam_ref = beam_res["beam_key"]
+print(beam_ref["class_id"], beam_ref["data_id"])
+
+rect_sec = Generate_BarSectionData_Rectangle(width=300, height=300)
+sec_ref = Find_Or_Add_BeamSection(section=rect_sec)
+print(sec_ref)
 ```
 
-## `DataKeyRef` Dictionary Access Rules
+### Connection Troubleshooting
 
-Returned `DataKeyRef` entities in the Python execution environment are standard Python `dict` objects—never attribute-based Pydantic models:
+If `plantsmcp` stops responding mid-session, verify socket liveness first and reconnect only when `False`:
 
 ```python
-# Correct: dictionary indexing
-beam = CreateBeam(start_point=[0, 0, 0], end_point=[6000, 0, 0])
-beam_key = beam["beam_key"]
-print(beam_key["class_id"], beam_key["data_id"])
+if not is_server_connected("plantsmcp"):
+    connect_to_plants()
 ```
 
-Avoid invalid attribute access patterns such as `beam.beam_key`, `beam_key.class_id`, or `beam_key.model_dump()`.
+---
 
-Standard section creation helpers:
-```python
-section_data = Generate_BarSectionData_Rectangle(width=300, height=300)
-section_key = Find_Or_Add_BeamSection(section=section_data)
-```
+## Parametric Conveyor Corridor Generator (`scripts/conveyor_corridor.py`)
 
-## Connection Health Verification
+For pipe racks, belt galleries, coal trestles, inclined trusses, or steel conveyor corridors, run `scripts/conveyor_corridor.py` directly instead of re-implementing truss geometry.
 
-If the session indicates `plantsmcp` is already connected but a call fails unexpectedly, probe the connection state before reconnecting:
-
-```python
-print(is_server_connected("plantsmcp"))
-```
-
-Only call `connect_to_plants()` again if the probe returns `False`.
-
-## Automated Conveyor Corridor Generator (`scripts/conveyor_corridor.py`)
-
-When asked to model or parametrically update industrial conveyor corridors, pipe racks, belt galleries, coal trestles, or steel truss walkways, run `scripts/conveyor_corridor.py` directly rather than writing truss generation code from scratch.
-
-### Command-Line Usage
+### CLI Invocation
 
 ```bash
-# Run self-check contract
+# Verify standalone builder logic and output schema (no CAD process required)
 python scripts/conveyor_corridor.py --self-check
 
-# Generate a 12-bay corridor using standalone or live MCP mode and export JSON topology
+# Generate a custom corridor from endpoints and save JSON topology
 python scripts/conveyor_corridor.py --start 0 0 6000 --end 36000 0 14000 --width 3000 --height 3800 --bay-length 3500 --output corridor.json
 ```
 
-### Parameter Dictionary (`INDUSTRY_CORRIDOR_PARAMS`)
+Supported flags: `--start X Y Z`, `--end X Y Z`, `--length MM`, `--bay-length MM`, `--width MM`, `--height MM`, `--slope DEG`, `--ground-z MM`, `--output FILE`, `--self-check`.
 
-When invoking in-process via `exec`, pass extracted parameters inside `INDUSTRY_CORRIDOR_PARAMS` (unmentioned keys keep defaults):
+### In-Process Configuration (`INDUSTRY_CORRIDOR_PARAMS`)
 
-| Parameter | Alias | Default | Description |
+When running via `exec` inside a live PlantS MCP Python session, populate `INDUSTRY_CORRIDOR_PARAMS` with overrides (omitted entries retain defaults):
+
+| Field | Accepted Aliases | Default | Meaning |
 | :--- | :--- | :--- | :--- |
-| `total_length` | `length`, `total_len` | `None` | Total corridor horizontal length in mm (auto-derives uniform bays from `bay_length`) |
-| `bay_length` | `bay_spacing`, `panel_length` | `3500.0` | Target truss bay spacing in mm |
-| `num_bays` | `bay_count`, `panel_count` | `12` | Bay count (ignored when `total_length` is explicitly specified) |
-| `width` | — | `3000.0` | Corridor transverse width in mm |
-| `truss_height` | `height` | `3800.0` | Side truss center-to-center height in mm |
-| `slope_angle_deg` | `slope`, `slope_deg` | `14.0` | Longitudinal corridor incline angle in degrees |
-| `origin` | — | `[0.0, 0.0, 6000.0]` | Corridor start point `[x, y, z]` in mm |
-| `side_v_apex` | — | `"bottom"` | Side truss V-bracing apex orientation (`"bottom"` or `"top"`) |
-| `reverse_end_diagonals` | — | `True` | Reverse diagonal orientation near span supports |
-| `support_span_m` | `support_span` | `30.0` | Support bent spacing in meters (recommended `20–36`, max `60`) |
-| `support_indices` | — | `None` | Explicit node index list for support columns (`None` = auto, `[]` = none) |
-| `ground_z` | — | `0.0` | Support column base / isolated footing top elevation in mm |
-| `create_foundations` | — | `True` | Automatically generate stepped isolated footings beneath piers |
-| `foundation_type` | — | `"StepCast"` | Footing type identifier |
-| `foundation_steps` | — | 2-step rectangular | Step list (`2200x2200x500`, `1400x1400x400` in mm) |
-| `chord_section` / `web_section` / `support_section` | — | `HM294X200` / `HN150X75` | Steel section names from catalog |
-| `material` | — | `"Q345B"` | Steel grade identifier |
+| `total_length` | `length`, `total_len` | `None` | Horizontal span length in mm (auto-computes uniform bays from `bay_length`) |
+| `bay_length` | `bay_spacing`, `panel_length` | `3500.0` | Nominal bay panel length in mm |
+| `num_bays` | `bay_count`, `panel_count` | `12` | Bay count when `total_length` is omitted |
+| `width` | — | `3000.0` | Clear truss centerline width in mm |
+| `truss_height` | `height` | `3800.0` | Side truss center-to-center depth in mm |
+| `slope_angle_deg` | `slope`, `slope_deg` | `14.0` | Longitudinal elevation slope angle (degrees) |
+| `origin` | — | `[0.0, 0.0, 6000.0]` | Start centerline node `[x, y, z]` (mm) |
+| `side_v_apex` | — | `"bottom"` | V-web apex direction (`"bottom"` or `"top"`) |
+| `reverse_end_diagonals` | — | `True` | Flip diagonal bracing in end panels adjacent to supports |
+| `support_span_m` | `support_span` | `30.0` | Target spacing between support bents in meters (range `20–36`, cap `60`) |
+| `support_indices` | — | `None` | Explicit pier node indices (`None` = auto spacing, `[]` = disable piers) |
+| `ground_z` | — | `0.0` | Pier base / stepped footing top elevation in mm |
+| `create_foundations` | — | `True` | Create stepped isolated footings beneath support piers |
+| `foundation_type` | — | `"StepCast"` | Footing catalog type identifier |
+| `foundation_steps` | — | 2-tier rectangular | Stepped pad sizes (`2200x2200x500`, `1400x1400x400` mm) |
+| `chord_section` / `web_section` / `support_section` | — | `HM294X200` / `HN150X75` | Standard steel profile designation (`GB Hot-Rolled H-Section`) |
+| `material` | — | `"Q345B"` | Structural steel material grade |
 
-### In-Process Execution Template
+### Live Session Snippet
 
 ```python
 from pathlib import Path
@@ -162,11 +137,10 @@ INDUSTRY_CORRIDOR_PARAMS = {
     "height": 3800,
     "slope": 14,
 }
-
-# Optional explicit PlantS paths (do not hardcode user-specific paths persistently)
+# Optional session overrides (keep machine-specific paths out of permanent files):
 # INDUSTRY_CORRIDOR_EXE_PATH = r"C:\Program Files\PlantS\PlantS.exe"
 # INDUSTRY_CORRIDOR_PROJECT_PATH = r"C:\Projects\sample.p3d"
 
-script_path = Path("scripts/conveyor_corridor.py")
-exec(compile(script_path.read_text(encoding="utf-8"), str(script_path), "exec"), globals())
+script_file = Path("scripts/conveyor_corridor.py")
+exec(compile(script_file.read_text(encoding="utf-8"), str(script_file), "exec"), globals())
 ```

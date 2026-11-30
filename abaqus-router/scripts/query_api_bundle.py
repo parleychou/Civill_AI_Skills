@@ -1,249 +1,151 @@
-"""Build grounded Abaqus API context from unknown operations and exact symbols.
-
-This is a retrieval tool, not an automatic API translator or validator.  It
-returns real Top-K methods/object members and preserves every documented
-overload so the LLM can make the final selection with evidence before writing
-code.
-"""
+# -*- coding: utf-8 -*-
+"""Bundle grounded Abaqus API contracts for operation needs and symbol hints."""
 
 from __future__ import annotations
 
 import argparse
 import json
-import sys
 import re
-from typing import Any
+import sys
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence
 
 from _common import configure_version, docs
 
 
-def _compact(value: str, limit: int = 220) -> str:
-    """Collapse whitespace and bound summary text length."""
-    text = re.sub(r"\s+", " ", value or "").strip()
-    if len(text) <= limit:
-        return text
-    return text[:limit].rstrip() + "..."
+def _trim_text(text: Optional[str], limit: int = 240) -> str:
+    flat = re.sub(r"\s+", " ", text or "").strip()
+    return flat if len(flat) <= limit else flat[: limit - 3].rstrip() + "..."
 
 
-def _argument_lines(items: list[Any], *, descriptions: bool) -> list[str]:
-    """Render parameter definitions into Markdown bullets."""
-    if not items:
-        return ["- None"]
-    lines: list[str] = []
-    for item in items:
-        if not isinstance(item, dict) or not item.get("name"):
-            continue
-        name = str(item["name"])
-        description = _compact(
-            str(item.get("description") or item.get("type") or ""),
-            180,
-        )
-        if descriptions and description:
-            lines.append(f"- `{name}` — {description}")
-        else:
-            lines.append(f"- `{name}`")
-    return lines or ["- None"]
+class ApiContextAssembler:
+    """Renders multi-symbol Abaqus documentation context for a modeling milestone."""
 
+    def __init__(self, version: str, candidate_limit: int = 3) -> None:
+        self.version = version
+        self.candidate_limit = max(1, min(candidate_limit, 5))
 
-def _render_contracts(canonical_call: str) -> list[str]:
-    """Render all overload contracts for an exact canonical call."""
-    contracts = docs.get_callable_contracts(canonical_call)
-    if not contracts:
-        return ["- No exact contract found in the selected version database."]
-    lines: list[str] = []
-    for index, contract in enumerate(contracts, 1):
-        heading = f"Contract {index}"
-        if len(contracts) > 1:
-            heading += f" of {len(contracts)} (overload; do not discard)"
-        lines.append(f"#### {heading}")
-        if contract["purpose"]:
-            lines.append(_compact(contract["purpose"], 320))
-        if contract["access_path"]:
-            lines.append(f"Access: `{contract['access_path']}`")
-        lines.append("Required arguments:")
-        lines.extend(_argument_lines(contract["required_arguments"], descriptions=True))
-        optional = contract["optional_arguments"]
-        optional_names = ", ".join(
-            f"`{item['name']}`" for item in optional if isinstance(item, dict) and item.get("name")
-        )
-        lines.append(f"Optional arguments: {optional_names or 'None'}")
-        if contract["returns"]:
-            lines.append(f"Returns: {_compact(contract['returns'], 280)}")
-    return lines
+    @staticmethod
+    def _format_arg_list(items: List[Any], *, verbose: bool) -> List[str]:
+        lines: List[str] = []
+        for entry in items:
+            if not isinstance(entry, dict) or not entry.get("name"):
+                continue
+            name = str(entry["name"])
+            detail = _trim_text(str(entry.get("description") or entry.get("type") or ""), 180)
+            lines.append(f"- `{name}`: {detail}" if verbose and detail else f"- `{name}`")
+        return lines or ["- None"]
 
+    def _render_call_variants(self, canonical_call: str) -> List[str]:
+        variants = docs.get_callable_contracts(canonical_call)
+        if not variants:
+            return ["- Contract unavailable in selected database."]
+        out: List[str] = []
+        total = len(variants)
+        for idx, c in enumerate(variants, 1):
+            label = f"Overload {idx}/{total}" if total > 1 else "Signature Contract"
+            out.append(f"#### {label}")
+            if c["purpose"]:
+                out.append(_trim_text(c["purpose"], 320))
+            if c["access_path"]:
+                out.append(f"Access: `{c['access_path']}`")
+            out.append("Required arguments:")
+            out.extend(self._format_arg_list(c["required_arguments"], verbose=True))
+            opt = ", ".join(f"`{a['name']}`" for a in c["optional_arguments"] if isinstance(a, dict) and a.get("name"))
+            out.append(f"Optional arguments: {opt or 'None'}")
+            if c["returns"]:
+                out.append(f"Returns: {_trim_text(c['returns'], 280)}")
+        return out
 
-def _render_member_contract(canonical_member: str) -> list[str]:
-    """Render type, description, and access paths for an object member."""
-    contracts = docs.get_object_member_contracts(canonical_member)
-    if not contracts:
-        return ["- No exact object-member contract found in the selected database."]
-    contract = contracts[0]
-    lines = [f"Kind: `{contract['member_kind']}`"]
-    if contract["value_type"]:
-        lines.append(f"Value type: `{contract['value_type']}`")
-    if contract["description"]:
-        lines.append(f"Description: {_compact(contract['description'], 360)}")
-    if contract["access_paths"]:
-        lines.append("Documented access paths:")
-        lines.extend(f"- `{path}`" for path in contract["access_paths"])
-    return lines
-
-
-def _render_hint(hint: str, candidate_limit: int) -> list[str]:
-    """Verify a canonical API symbol or suggest grounded alternatives."""
-    contracts = docs.get_callable_contracts(hint)
-    if contracts:
-        lines = [f"### VERIFIED hint: `{contracts[0]['canonical_call']}`"]
-        lines.extend(_render_contracts(contracts[0]["canonical_call"]))
+    def _render_member(self, canonical_member: str) -> List[str]:
+        contracts = docs.get_object_member_contracts(canonical_member)
+        if not contracts:
+            return ["- Object-member contract unavailable in selected database."]
+        m = contracts[0]
+        lines = [f"Kind: `{m['member_kind']}`"]
+        if m["value_type"]:
+            lines.append(f"Value type: `{m['value_type']}`")
+        if m["description"]:
+            lines.append(f"Description: {_trim_text(m['description'], 360)}")
+        if m["access_paths"]:
+            lines.append("Documented access paths:")
+            lines.extend(f"- `{p}`" for p in m["access_paths"])
         return lines
 
-    member_contracts = docs.get_object_member_contracts(hint)
-    if member_contracts:
-        canonical = member_contracts[0]["canonical_member"]
-        lines = [f"### VERIFIED hint: `{canonical}`"]
-        lines.extend(_render_member_contract(canonical))
+    def render_hint(self, symbol: str) -> List[str]:
+        call_hits = docs.get_callable_contracts(symbol)
+        if call_hits:
+            return [f"### VERIFIED hint: `{call_hits[0]['canonical_call']}`", *self._render_call_variants(call_hits[0]["canonical_call"])]
+        mem_hits = docs.get_object_member_contracts(symbol)
+        if mem_hits:
+            canon = mem_hits[0]["canonical_member"]
+            return [f"### VERIFIED hint: `{canon}`", *self._render_member(canon)]
+
+        lines = [
+            f"### UNVERIFIED hint: `{symbol}`",
+            "Symbol absent from active release catalog; inspect grounded alternatives below instead of guessing:",
+        ]
+        for cand in docs.find_api_candidates(symbol, limit=self.candidate_limit):
+            terms = ", ".join(cand["matched_terms"]) or "none"
+            lines.append(f"- `{cand['canonical_symbol']}` ({cand['symbol_kind']}) [{cand['confidence']}; matched: {terms}]")
         return lines
 
-    lines = [f"### UNVERIFIED callable/member hint: `{hint}`"]
-    lines.append(
-        "No exact method, attribute, or repository contract exists in the selected "
-        "database. Do not put this hint into executable code merely by changing its "
-        "spelling."
-    )
-    alternatives = docs.find_api_candidates(hint, limit=candidate_limit)
-    if alternatives:
-        lines.append("Grounded alternatives retrieved from the hint words:")
-        for candidate in alternatives:
-            lines.append(
-                f"- `{candidate['canonical_symbol']}` ({candidate['symbol_kind']}) "
-                f"[{candidate['confidence']}; matched: "
-                f"{', '.join(candidate['matched_terms']) or 'none'}]"
-            )
-    return lines
-
-
-def _render_need(need: str, candidate_limit: int) -> list[str]:
-    """Search one operational need and format top candidates with contracts."""
-    candidates = docs.find_api_candidates(need, limit=candidate_limit)
-    lines = [f"### Need: {need}"]
-    if not candidates:
-        lines.extend(
-            (
-                "Status: UNRESOLVED",
-                (
-                    "No grounded method/member candidate was found. Run one precise "
-                    "method/member search for this operation; do not invent an API symbol."
-                ),
-            )
-        )
+    def render_need(self, need: str) -> List[str]:
+        cands = docs.find_api_candidates(need, limit=self.candidate_limit)
+        lines = [f"### Need: {need}"]
+        if not cands:
+            lines.append("Status: UNRESOLVED — refine query via query_api_detail.py.")
+            return lines
+        high_cnt = sum(c["confidence"] == "HIGH" for c in cands)
+        status = "ONE_HIGH_CONFIDENCE_CANDIDATE" if high_cnt == 1 else ("AMBIGUOUS_HIGH_CONFIDENCE_CANDIDATES" if high_cnt > 1 else "REVIEW_CANDIDATES")
+        lines.append(f"Status: {status}")
+        for idx, c in enumerate(cands, 1):
+            terms = ", ".join(c["matched_terms"]) or "none"
+            lines.append(f"## Candidate {idx}: `{c['canonical_symbol']}` ({c['symbol_kind']}) [{c['confidence']}; score={c['score']:.1f}; matched={terms}]")
+            if c["symbol_kind"] == "method":
+                if c.get("purpose"):
+                    lines.append(_trim_text(c["purpose"], 320))
+                lines.extend(self._render_call_variants(c["canonical_call"]))
+            else:
+                lines.extend(self._render_member(c["canonical_member"]))
         return lines
 
-    high_confidence = sum(candidate["confidence"] == "HIGH" for candidate in candidates)
-    if high_confidence == 1:
-        status = "ONE_HIGH_CONFIDENCE_CANDIDATE"
-    elif high_confidence > 1:
-        status = "AMBIGUOUS_HIGH_CONFIDENCE_CANDIDATES"
-    else:
-        status = "REVIEW_CANDIDATES"
-    lines.append(f"Status: {status}")
-    for index, candidate in enumerate(candidates, 1):
-        lines.append(
-            f"## Candidate {index}: `{candidate['canonical_symbol']}` "
-            f"({candidate['symbol_kind']}) "
-            f"[{candidate['confidence']}; score={candidate['score']:.1f}; "
-            f"matched={', '.join(candidate['matched_terms']) or 'none'}]"
-        )
-        if candidate["symbol_kind"] == "method":
-            if candidate["purpose"]:
-                lines.append(_compact(candidate["purpose"], 320))
-            lines.extend(_render_contracts(candidate["canonical_call"]))
-        else:
-            lines.extend(_render_member_contract(candidate["canonical_member"]))
-    return lines
-
-
-def main() -> None:
-    """Fetch a release-pinned bundle of API contracts for needs and hints."""
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--need",
-        action="append",
-        default=[],
-        help=(
-            "One atomic operation whose canonical Abaqus symbol is unknown; "
-            "include the target object and action, and repeat for the milestone."
-        ),
-    )
-    parser.add_argument(
-        "--hint",
-        action="append",
-        default=[],
-        help=(
-            "Known canonical Receiver.symbol for a method, attribute, or repository; "
-            "repeat for every known API symbol used by the milestone."
-        ),
-    )
-    parser.add_argument("--version", help="Abaqus year, for example 2024")
-    parser.add_argument("--self-check", action="store_true", help="Run offline DB self-check")
-    parser.add_argument(
-        "--limit",
-        type=int,
-        default=3,
-        help="Top-K real candidates returned for each need (default: 3)",
-    )
-    args = parser.parse_args()
-    if args.self_check or (len(sys.argv) == 1 and not args.need and not args.hint):
-        db_path = configure_version(args.version or "2024")
-        print(json.dumps({"status": "ok", "self_check": True, "script": "query_api_bundle.py", "db": db_path.name}, indent=2))
-        return
-    if not args.need and not args.hint:
-        parser.error("provide at least one --need or --hint")
-
-    db_path = configure_version(args.version)
-    version = db_path.stem.removeprefix("abaqus_api_")
-    limit = max(1, min(args.limit, 5))
-
-    output = [
-        f"# Abaqus {version} grounded API context",
-        "",
-        (
-            "This bundle supplies evidence, not an automatic final API decision. "
-            "Use only exact symbols shown below, keep all method overloads visible, "
-            "and let the LLM choose and compose them from the full task context."
-        ),
-        (
-            "Methods, documented attributes, and repositories are grounded in the "
-            "selected Abaqus version."
-        ),
-    ]
-    if args.hint:
-        output.extend(("", "# Canonical API symbol verification"))
-        for hint in args.hint:
-            output.extend(("", *_render_hint(hint, limit)))
-    if args.need:
-        output.extend(("", "# Operation needs"))
-        for need in args.need:
-            output.extend(("", *_render_need(need, limit)))
-    output.extend(
-        (
+    def build_bundle(self, hints: Sequence[str], needs: Sequence[str]) -> str:
+        sections = [
+            f"# Abaqus {self.version} Grounded API Bundle",
             "",
-            "# Handoff rules",
-            "- The LLM makes the final selection; candidate rank is not a command.",
-            (
-                "- A VERIFIED hint has an exact selected-version contract; never use an "
-                "UNVERIFIED hint in executable Abaqus code."
-            ),
-            "- Include result and diagnostic APIs as hints or needs before using them.",
-            (
-                "- For an UNRESOLVED operation, run one precise query_api_detail.py "
-                "--search-calls or --search-members query according to the intended "
-                "code shape. If it returns no canonical candidate, stop without "
-                "executing the unresolved operation."
-            ),
-        )
-    )
-    print("\n".join(output))
+            "Use verified symbols verbatim with exact receiver paths and overload argument names.",
+        ]
+        if hints:
+            sections.extend(("", "# Symbol Verifications"))
+            for h in hints:
+                sections.extend(("", *self.render_hint(h)))
+        if needs:
+            sections.extend(("", "# Operation Needs"))
+            for n in needs:
+                sections.extend(("", *self.render_need(n)))
+        return "\n".join(sections)
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--need", action="append", default=[], help="Operation need query.")
+    parser.add_argument("--hint", action="append", default=[], help="Canonical Receiver.symbol hint.")
+    parser.add_argument("--version", help="Abaqus release year, e.g. 2024 or 2026.")
+    parser.add_argument("--limit", type=int, default=3, help="Max candidates per need (1-5).")
+    parser.add_argument("--self-check", action="store_true", help="Emit JSON health summary.")
+    args = parser.parse_args(argv)
+
+    if args.self_check or (not args.need and not args.hint):
+        db_file = configure_version(args.version or "2024")
+        print(json.dumps({"status": "ok", "self_check": True, "script": "query_api_bundle.py", "db": db_file.name}, indent=2))
+        return 0
+
+    db_file = configure_version(args.version)
+    ver = db_file.stem.removeprefix("abaqus_api_")
+    print(ApiContextAssembler(ver, args.limit).build_bundle(args.hint, args.need))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

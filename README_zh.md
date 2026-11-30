@@ -50,11 +50,11 @@
 * **`sap2000-python`**: SAP2000 OAPI 建模、工况组合、荷载定义与构件内力结果自动化提取。
 * **`midas-civil-nx-api`**: midas Civil NX Open API（HTTP REST + JSON）技能包。从产品会话读取 Base URL 与 `MAPI-Key`，覆盖文档、单位、材料、截面、建模、分析与结果查询，并与 Gen 完全分开。包内含可离线检索的接口与字段目录，不依赖本机原始手册。初版，未经实机联调。
 * **`midas-gen-nx-api`**: midas Gen NX Open API 独立技能包。默认离线检索只返回已证实的连接方法与官方 NX 共享字段；没有完整 Gen 专用字段手册。Civil 对照需显式开启且不得当作 Gen 可执行契约。初版，未经实机联调。
-* **`abaqus-router`**: 提供对 Abaqus/SIMULIA 有限元分析全流程的自动化控制能力，涵盖几何建模、非线性材料、网格剖分、接触设定、分析步工况与求解计算及 ODB 后处理，内置强类型契约校验。
-* **`etabs-router`**: 基于 COM 自动化接口驱动 ETABS 开展高层与多层建筑结构有限元建模、构件属性分配、荷载组合配置、求解计算及内力位移提取，内置安全进程挂载与单位换算。
+* **`abaqus-router`**: 提供对 Abaqus/SIMULIA 有限元分析全流程的自动化控制能力，涵盖几何建模、非线性材料、网格剖分、接触设定、分析步工况与求解计算及 ODB 后处理，内置强类型 Schema 契约校验及完整 Abaqus 2024–2026 离线 API 知识库。
+* **`etabs-router`**: 基于 COM 自动化接口驱动 ETABS 开展高层与多层建筑结构有限元建模、构件属性分配、荷载组合配置、求解计算及内力位移提取，内置安全进程挂载、156 个模块完整离线 API 库与 694 条 VB 示例。
 * **`sketchup-router`**: 通过 Python 桥接实时驱动 SketchUp 执行三维建筑方案推敲、体块推演、构件建模与效果出图，内置 18 项静默失败防护规则与单步 Undo 事务隔离。
 * **`staadpro-router`**: 自动化控制 STAAD.Pro 进行空间结构建模、荷载施加、有限元计算与响应结果提取，覆盖 39 个 OpenSTAAD 功能模块与完整单位代码映射。
-* **`tekla-router`**: 实现对活动状态下 Tekla Structures 2020–2026 实例的编程控制与模型交互，支持梁柱板构件建模、节点细部连接及工程出图，纯 CLR 驱动无外部依赖。
+* **`tekla-router`**: 实现对活动状态下 Tekla Structures 2020–2026 实例的编程控制与模型交互，支持梁柱板构件建模、节点细部连接及工程出图，内置覆盖 36 个命名空间、10,084 个符号的多版本离线 Open API 数据库。
 * **`plants-router`**: 基于 MCP 通信通道操控工业建筑及工厂结构三维设计环境，支持梁柱斜撑建模、独立基础及工业通廊栈桥自动化装配，内置多跨通廊拓扑自检生成器。
 * **`dwg-floor-to-gama-model`**: 从 AutoCAD 结构平面图（DWG）翻模并在 GAMA 画布生成 `NSModel`（柱/梁/板，不改写 YJK 工程），回写梁段编号至图纸并支持与 YJK 标准层梁截面逐根校审。
 * **`beam-section-compare`**: 逐根比对结构平面图与 YJK 标准层、两版施工图或计算模型导出的梁截面尺寸（`b x h`），按柱心对位与覆盖率匹配，输出 `PASS/FAIL/CONFLICT/REVIEW/UNMATCHED` 清单并支持差异回写 DWG。

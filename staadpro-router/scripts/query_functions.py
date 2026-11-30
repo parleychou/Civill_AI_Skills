@@ -1,82 +1,65 @@
-# -*- coding: utf-8 -*-
-"""
-List functions inside a specified OpenSTAAD module.
+"""Query functions registered under a specified OpenSTAAD module."""
 
-Usage:
-    python scripts/query_functions.py <module> [--limit N]
+from __future__ import annotations
 
-<module> accepts either the full module name or the short path name, e.g.:
-    python scripts/query_functions.py Node
-    python scripts/query_functions.py geometry_node
-    python scripts/query_functions.py "Load: Member Loads" --limit 20
-"""
-
-import os
+import argparse
+import json
 import sqlite3
 import sys
+from pathlib import Path
 
-if hasattr(sys.stdout, "reconfigure"):
-    sys.stdout.reconfigure(encoding="utf-8")
-
-DB_PATH = os.path.abspath(
-    os.path.join(os.path.dirname(__file__), "..", "references", "openstaad_api.db")
-)
+API_DB = Path(__file__).resolve().parents[1] / "references" / "openstaad_api.db"
 
 
-def connect_db(path):
-    """Connect to SQLite database."""
-    return sqlite3.connect(str(path))
+def fetch_module_functions(module_key: str, limit: int | None = None) -> list[tuple[str, str, str]]:
+    with sqlite3.connect(f"file:{API_DB}?mode=ro", uri=True) as conn:
+        sql = """
+            SELECT f.name, COALESCE(f.category, 'General'), COALESCE(f.purpose, '')
+            FROM functions f
+            JOIN modules m ON m.id = f.module_id
+            WHERE m.name = ? OR m.path = ?
+            ORDER BY f.category, f.name
+        """
+        args: tuple = (module_key, module_key)
+        if limit is not None:
+            sql += " LIMIT ?"
+            args = (module_key, module_key, limit)
+        return conn.execute(sql, args).fetchall()
 
 
-def list_functions(module: str, limit: int | None = None):
-    conn = connect_db(DB_PATH)
-    cur = conn.cursor()
-    sql = (
-        "SELECT f.name, f.category, f.purpose FROM functions f "
-        "JOIN modules m ON f.module_id = m.id "
-        "WHERE m.name = ? OR m.path = ? "
-        "ORDER BY f.category, f.name"
-    )
-    params: tuple = (module, module)
-    if limit:
-        sql += " LIMIT ?"
-        params = (module, module, limit)
-    rows = cur.execute(sql, params).fetchall()
-    conn.close()
-    return rows
+def main() -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("module", nargs="?", help="Module name or short path slug (e.g. geometry_node)")
+    parser.add_argument("--limit", type=int, default=None, help="Maximum number of functions to print")
+    parser.add_argument("--self-check", action="store_true", help="Emit JSON status and exit")
+    args = parser.parse_args()
 
+    if args.self_check or (len(sys.argv) == 1 and not args.module):
+        print(json.dumps({"status": "ok", "self_check": True, "script": "query_functions.py", "db_exists": API_DB.is_file()}, indent=2))
+        return 0
+    if not args.module:
+        parser.error("module argument is required")
 
-def main():
-    if len(sys.argv) < 2:
-        print("Usage: python scripts/query_functions.py <module> [--limit N]")
-        print("Examples: python scripts/query_functions.py geometry_node")
-        print('          python scripts/query_functions.py "Load: Member Loads"')
-        sys.exit(1)
-
-    module = sys.argv[1]
-    limit = None
-    if "--limit" in sys.argv:
-        idx = sys.argv.index("--limit")
-        if idx + 1 < len(sys.argv):
-            limit = int(sys.argv[idx + 1])
-
-    rows = list_functions(module, limit)
-
-    print(f"Functions in module '{module}':")
+    rows = fetch_module_functions(args.module, args.limit)
+    print(f"Functions in module '{args.module}':")
     if not rows:
-        print("  (Not found; run scripts/query_top_modules.py to verify module name)")
-        sys.exit(1)
-    current_cat = None
-    for name, category, purpose in rows:
-        if category != current_cat:
-            current_cat = category
+        print("  (Not found; run scripts/query_top_modules.py to verify module slug)")
+        return 1
+
+    last_cat = None
+    for fn_name, category, purpose in rows:
+        if category != last_cat:
+            last_cat = category
             print(f"[{category}]")
-        print(f"  {name}: {purpose[:120] if purpose else ''}")
-    if limit and len(rows) == limit:
-        print(f"(Showing first {limit}; more may exist)")
+        print(f"  {fn_name}: {purpose[:120]}")
+    if args.limit and len(rows) == args.limit:
+        print(f"(Truncated to {args.limit} entries)")
     else:
         print(f"Total: {len(rows)} functions")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

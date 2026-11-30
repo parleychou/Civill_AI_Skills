@@ -1,199 +1,133 @@
-# Abaqus Static Analysis Complete Workflow
+# Linear & Nonlinear Static Simulation Workflow
 
-## Workflow Overview
+Standard static simulations progress through three decoupled milestones: **Build & Validate Model -> Submit Solver asynchronously -> Poll Status / Inspect ODB in a follow-up turn**.
 
 ```text
-1. Geometry -> 2. Material + Section -> 3. Assembly -> 4. Step -> 5. BCs + Loads -> 6. Mesh -> 7. Submit & Return -> 8. Check Status -> 9. Post-Process
+Geometry & Sets -> Material & Section -> Assembly Instance -> StaticStep
+  -> Boundary Conditions & Loads -> Structured/Free Mesh -> Async Job Submit
+  -> (Separate Turn) Job Completion Check -> (Separate Turn) Field Extraction
 ```
 
-## Step-by-Step Guide
+## Milestone 1: Model Construction
 
-### 1. Geometry Modeling
+Validate uniqueness before mutating `mdb.models` or `mdb.jobs` so pre-existing work is never overwritten silently.
 
 ```python
 from abaqus import mdb
 from abaqusConstants import *
+from mesh import ElemType
 
-model_name = 'Static-Example'
-job_name = 'Static-Job'
-if model_name in mdb.models or job_name in mdb.jobs:
-    raise ValueError('Example model or job already exists; refusing to overwrite')
+MODEL_ID = 'Cantilever-Static'
+JOB_ID = 'Cantilever-Job'
+if MODEL_ID in mdb.models or JOB_ID in mdb.jobs:
+    raise RuntimeError('Refusing to overwrite existing model or job in MDB')
 
-model = mdb.Model(name=model_name)
+mdl = mdb.Model(name=MODEL_ID)
 
-# Method A: Create inside Abaqus
-sketch = model.ConstrainedSketch(name='BeamProfile', sheetSize=200.0)
-sketch.rectangle(point1=(0.0, 0.0), point2=(10.0, 10.0))
-part = model.Part(name='Block', dimensionality=THREE_D, type=DEFORMABLE_BODY)
-part.BaseSolidExtrude(sketch=sketch, depth=100.0)
+# 1. Parametric solid extrusion (or import via mdb.openStep / PartFromGeometryFile)
+sk = mdl.ConstrainedSketch(name='CrossSection', sheetSize=200.0)
+sk.rectangle(point1=(0.0, 0.0), point2=(10.0, 10.0))
+bar = mdl.Part(name='Bar', dimensionality=THREE_D, type=DEFORMABLE_BODY)
+bar.BaseSolidExtrude(sketch=sk, depth=100.0)
 
-# Extruded along Z; create matching sets/surfaces for section, fixed end, and loaded face.
-tol = 1.0e-6
-part.Set(cells=part.cells, name='AllCells')
-fixed_faces = part.faces.getByBoundingBox(
-    xMin=-tol, yMin=-tol, zMin=-tol,
-    xMax=10.0 + tol, yMax=10.0 + tol, zMax=tol,
+eps = 1.0e-6
+bar.Set(cells=bar.cells, name='SolidDomain')
+base_faces = bar.faces.getByBoundingBox(
+    xMin=-eps, yMin=-eps, zMin=-eps, xMax=10.0 + eps, yMax=10.0 + eps, zMax=eps
 )
-loaded_faces = part.faces.getByBoundingBox(
-    xMin=-tol, yMin=-tol, zMin=100.0 - tol,
-    xMax=10.0 + tol, yMax=10.0 + tol, zMax=100.0 + tol,
+tip_faces = bar.faces.getByBoundingBox(
+    xMin=-eps, yMin=-eps, zMin=100.0 - eps, xMax=10.0 + eps, yMax=10.0 + eps, zMax=100.0 + eps
 )
-if len(fixed_faces) != 1 or len(loaded_faces) != 1:
-    raise ValueError('End face selection failed')
-part.Set(faces=fixed_faces, name='FixedEnd')
-part.Surface(side1Faces=loaded_faces, name='LoadSurface')
+if len(base_faces) != 1 or len(tip_faces) != 1:
+    raise RuntimeError('Expected unique end faces via bounding box')
+bar.Set(faces=base_faces, name='ClampedRoot')
+bar.Surface(side1Faces=tip_faces, name='TipTractionFace')
 
-# Method B: Import CAD (STEP/IGES)
-# geometry = mdb.openStep(fileName=r'D:\model.step', scale=1.0)
-# part = model.PartFromGeometryFile(
-#     name='Imported', geometryFile=geometry,
-#     combine=False, dimensionality=THREE_D, type=DEFORMABLE_BODY)
-```
+# 2. Consistent material units (mm-N-MPa) and solid section assignment onto cells
+steel = mdl.Material(name='CarbonSteel')
+steel.Elastic(table=((210000.0, 0.3),))
+mdl.HomogeneousSolidSection(name='BarSolidSec', material='CarbonSteel')
+bar.SectionAssignment(region=bar.sets['SolidDomain'], sectionName='BarSolidSec')
 
-### 2. Material + Section
-
-```python
-# Material
-mat = model.Material(name='Steel')
-mat.Elastic(table=((210000.0, 0.3),))
-
-# Section
-model.HomogeneousSolidSection(name='BeamSection', material='Steel')
-
-# Solid sections must be assigned to cell Sets, never raw face Sets.
-part.SectionAssignment(
-    region=part.sets['AllCells'],
-    sectionName='BeamSection',
-)
-```
-
-### 3. Assembly
-
-```python
-assembly = model.rootAssembly
-instance = assembly.Instance(name='Block-1', part=part, dependent=ON)
-```
-
-### 4. Step
-
-```python
-model.StaticStep(
-    name='LoadStep',
+# 3. Assembly instance and static analysis step
+asm = mdl.rootAssembly
+inst = asm.Instance(name='Bar-1', part=bar, dependent=ON)
+mdl.StaticStep(
+    name='AxialLoad',
     previous='Initial',
     nlgeom=OFF,
     timePeriod=1.0,
     initialInc=0.1,
     maxNumInc=100,
 )
+
+# 4. Clamped root BC and tip compressive pressure
+mdl.EncastreBC(name='RootFix', createStepName='Initial', region=inst.sets['ClampedRoot'])
+mdl.Pressure(name='TipComp', createStepName='AxialLoad', region=inst.surfaces['TipTractionFace'], magnitude=1.0)
+
+# 5. Structured hexahedral mesh
+bar.seedPart(size=5.0)
+bar.setMeshControls(regions=bar.cells, elemShape=HEX, technique=STRUCTURED)
+bar.setElementType(regions=(bar.cells,), elemTypes=(ElemType(elemCode=C3D8R, elemLibrary=STANDARD),))
+bar.generateMesh()
 ```
 
-### 5. BCs + Loads
+## Milestone 2: Asynchronous Solver Launch
 
-```python
-# Fix Z=0 end face
-model.EncastreBC(
-    name='FixLeft',
-    createStepName='Initial',
-    region=instance.sets['FixedEnd'],
-)
-
-# Apply 1 MPa inward pressure at Z=100 end face
-model.Pressure(
-    name='EndPressure',
-    createStepName='LoadStep',
-    region=instance.surfaces['LoadSurface'],
-    magnitude=1.0,
-)
-```
-
-### 6. Mesh
-
-```python
-from mesh import ElemType
-
-part.seedPart(size=5.0)
-part.setMeshControls(
-    regions=part.cells,
-    elemShape=HEX,
-    technique=STRUCTURED,
-)
-part.setElementType(
-    regions=(part.cells,),
-    elemTypes=(ElemType(elemCode=C3D8R, elemLibrary=STANDARD),),
-)
-part.generateMesh()
-```
-
-### 7. Submit and Return Immediately
+Submit without blocking inside CAE (`waitForCompletion()` must not be invoked):
 
 ```python
 import os
 
-job = mdb.Job(name=job_name, model=model_name)
+job = mdb.Job(name=JOB_ID, model=MODEL_ID)
 job.submit()
-result = {
-    'job_name': job_name,
-    'status': str(job.status),
-    'odb_path': os.path.abspath(job_name + '.odb'),
-}
+result = {'job_name': JOB_ID, 'status': str(job.status), 'odb_path': os.path.abspath(JOB_ID + '.odb')}
 ```
 
-Stop here and return control immediately. Never call `waitForCompletion()`, auto-poll, or loop status checks in the same call.
+## Milestone 3 (Follow-Up Turn): Non-Blocking Status Check
 
-### 8. Subsequent Independent Call: Single Status Check
+Query job completion using the exact `workspace_dir` from submission:
 
 ```python
 from abaqus import mdb
 from abaqusConstants import COMPLETED
 
-job_name = 'Static-Job'
-if job_name not in mdb.jobs:
-    raise KeyError('Job does not exist in active CAE session: %s' % job_name)
-job = mdb.jobs[job_name]
-result = {
-    'job_name': job_name,
-    'status': str(job.status),
-    'ready': job.status == COMPLETED,
-}
+if JOB_ID not in mdb.jobs:
+    raise KeyError('Job missing from CAE session: %s' % JOB_ID)
+job = mdb.jobs[JOB_ID]
+result = {'job_name': JOB_ID, 'status': str(job.status), 'ready': job.status == COMPLETED}
 ```
 
-If status is not `COMPLETED`, report current status and stop rather than blocking or polling in a loop. Always pass the same `workspace_dir` used at submission.
-
-### 9. Subsequent Independent Call: Extract ODB After Completion
+## Milestone 4 (After `COMPLETED`): Read-Only ODB Extraction
 
 ```python
+import os
 from abaqus import mdb
 from abaqusConstants import COMPLETED
 from odbAccess import openOdb
-import os
 
-job_name = 'Static-Job'
-odb_path = os.path.abspath(job_name + '.odb')  # Same workspace_dir used at submission
-job = mdb.jobs[job_name]
-if job.status != COMPLETED:
-    result = {'job_name': job_name, 'status': str(job.status), 'ready': False}
+if mdb.jobs[JOB_ID].status != COMPLETED:
+    result = {'job_name': JOB_ID, 'ready': False, 'status': str(mdb.jobs[JOB_ID].status)}
 else:
-    odb = openOdb(odb_path, readOnly=True)
+    odb = openOdb(os.path.abspath(JOB_ID + '.odb'), readOnly=True)
     try:
-        last_frame = odb.steps['LoadStep'].frames[-1]
-        disp = last_frame.fieldOutputs['U']
-        stress = last_frame.fieldOutputs['S']
+        final_fr = odb.steps['AxialLoad'].frames[-1]
+        u_vals = final_fr.fieldOutputs['U'].values
+        s_vals = final_fr.fieldOutputs['S'].values
         result = {
-            'job_name': job_name,
-            'status': str(job.status),
+            'job_name': JOB_ID,
             'ready': True,
-            'max_displacement': max(v.magnitude for v in disp.values),
-            'max_vonMises': max(v.mises for v in stress.values),
+            'max_displacement': max(v.magnitude for v in u_vals),
+            'max_vonMises': max(v.mises for v in s_vals),
         }
     finally:
         odb.close()
 ```
 
-## Verification Checklist
+## Pre-Submission Review Gates
 
-- [ ] Material properties match consistent units (`mm-N-MPa`)
-- [ ] Constraints eliminate all 6 rigid-body modes
-- [ ] Loads applied to correct regions and coordinate directions
-- [ ] Mesh density sufficient (at least 2 element layers across bending thickness)
-- [ ] Step is `StaticStep` (not dynamic)
-- [ ] Unique job name used
+- Confirm unit consistency (`mm / N / MPa / tonne / s`) across modulus, dimensions, and loads.
+- Eliminate all six rigid-body DOFs (or justify inertia relief explicitly).
+- Verify boundary conditions and surface normals point in the physical load direction.
+- Confirm through-thickness element resolution (at least two elements across bending thickness).
+- Confirm `StaticStep` is active and job name is unique in the working directory.

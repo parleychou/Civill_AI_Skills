@@ -1,7 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schema.org/fea-standards/abaqus-analysis-spec-1.0.json",
-  "title": "Abaqus analysis_spec",
+  "$id": "https://civill-ai.org/schemas/abaqus-analysis-spec-1.0.json",
+  "title": "Simulation Specification Contract (Abaqus v1.0)",
+  "description": "Structured declarative contract describing physics regime, consistent unit system, geometry, materials, steps, interactions, loads, mesh, outputs, and pass/fail gates prior to CAE submission.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -19,25 +20,13 @@
     "acceptance_criteria"
   ],
   "properties": {
-    "schema_version": {
-      "const": "1.0"
-    },
-    "name": {
-      "type": "string",
-      "minLength": 1
-    },
-    "model_name": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 80
-    },
-    "job_name": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 80
-    },
+    "schema_version": { "const": "1.0", "description": "Contract revision identifier." },
+    "name": { "type": "string", "minLength": 1, "description": "Optional human-readable study label." },
+    "model_name": { "type": "string", "minLength": 1, "maxLength": 80, "description": "Target MDB model name." },
+    "job_name": { "type": "string", "minLength": 1, "maxLength": 80, "description": "Target solver job name." },
     "analysis_type": {
       "type": "string",
+      "description": "Canonical FEA solver procedure family.",
       "enum": [
         "static",
         "modal",
@@ -59,235 +48,174 @@
         "coupled_temperature_displacement": "coupled_temp_displacement"
       }
     },
-    "units": {
-      "$ref": "#/$defs/units"
-    },
-    "materials": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/material"
-      }
-    },
-    "geometry": {
-      "type": "array",
-      "minItems": 1,
-      "items": {
-        "$ref": "#/$defs/geometry"
-      }
-    },
-    "steps": {
-      "type": "array",
-      "minItems": 1,
-      "items": {
-        "$ref": "#/$defs/step"
-      }
-    },
-    "boundary_conditions": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/boundaryCondition"
-      }
-    },
-    "connections": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/connection"
-      }
-    },
-    "loads": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/load"
-      }
-    },
-    "mesh": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/mesh"
-      }
-    },
-    "outputs": {
-      "type": "array",
-      "minItems": 1,
-      "items": {
-        "$ref": "#/$defs/output"
-      }
-    },
-    "acceptance_criteria": {
-      "type": "array",
-      "minItems": 1,
-      "items": {
-        "$ref": "#/$defs/acceptanceCriterion"
-      }
-    },
-    "metadata": {
-      "type": "object"
-    }
+    "units": { "$ref": "#/$defs/units", "description": "Explicitly closed consistent engineering unit tuple." },
+    "materials": { "type": "array", "items": { "$ref": "#/$defs/material" } },
+    "geometry": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/geometry" } },
+    "steps": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/step" } },
+    "boundary_conditions": { "type": "array", "items": { "$ref": "#/$defs/boundaryCondition" } },
+    "connections": { "type": "array", "items": { "$ref": "#/$defs/connection" } },
+    "loads": { "type": "array", "items": { "$ref": "#/$defs/load" } },
+    "mesh": { "type": "array", "items": { "$ref": "#/$defs/mesh" } },
+    "outputs": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/output" } },
+    "acceptance_criteria": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/acceptanceCriterion" } },
+    "metadata": { "type": "object", "description": "Non-normative user notes and traceability tags." }
   },
   "$defs": {
-    "units": {
+    "acceptanceCriterion": {
       "type": "object",
+      "description": "Quantitative or engineering review threshold evaluated after ODB extraction.",
       "additionalProperties": false,
-      "required": ["system", "length", "force", "mass", "time", "temperature"],
+      "required": ["id", "metric", "operator", "limit"],
       "properties": {
-        "system": {"type": "string", "minLength": 1},
-        "length": {"type": "string", "minLength": 1},
-        "force": {"type": "string", "minLength": 1},
-        "mass": {"type": "string", "minLength": 1},
-        "time": {"type": "string", "minLength": 1},
-        "temperature": {"type": "string", "minLength": 1},
-        "notes": {"type": "string"}
-      }
-    },
-    "material": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["id", "kind", "properties"],
-      "properties": {
-        "id": {"type": "string", "minLength": 1, "maxLength": 38},
-        "kind": {"type": "string", "minLength": 1},
-        "properties": {"type": "object"},
-        "assignments": {"type": "array"},
-        "notes": {"type": "string"}
-      }
-    },
-    "geometry": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["id", "kind", "source"],
-      "properties": {
-        "id": {"type": "string", "minLength": 1, "maxLength": 80},
-        "kind": {"type": "string", "minLength": 1},
-        "source": {"type": "string", "minLength": 1},
-        "parameters": {"type": "object"},
-        "regions": {
-          "type": "array",
-          "items": {"type": "string", "minLength": 1, "maxLength": 80}
-        },
-        "notes": {"type": "string"}
-      }
-    },
-    "step": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["id", "kind", "previous"],
-      "properties": {
-        "id": {"type": "string", "minLength": 1, "maxLength": 38},
-        "kind": {"type": "string", "minLength": 1},
-        "previous": {"type": "string", "minLength": 1},
-        "parameters": {"type": "object"},
-        "notes": {"type": "string"}
+        "id": { "type": "string", "minLength": 1 },
+        "metric": { "type": "string", "minLength": 1 },
+        "operator": { "type": "string", "enum": ["<", "<=", "==", ">=", ">", "between", "approximately", "review"] },
+        "limit": {},
+        "unit": { "type": "string" },
+        "region": { "type": "string" },
+        "required": { "type": "boolean" },
+        "source": { "type": "string" },
+        "notes": { "type": "string" }
       }
     },
     "boundaryCondition": {
       "type": "object",
+      "description": "Kinematic or thermal boundary constraint applied to a named region.",
       "additionalProperties": false,
       "required": ["id", "kind", "step", "region"],
       "properties": {
-        "id": {"type": "string", "minLength": 1, "maxLength": 38},
-        "kind": {"type": "string", "minLength": 1},
-        "step": {"type": "string", "minLength": 1},
-        "region": {"type": "string", "minLength": 1},
-        "components": {"type": "object"},
-        "parameters": {"type": "object"},
-        "notes": {"type": "string"}
+        "id": { "type": "string", "minLength": 1, "maxLength": 38 },
+        "kind": { "type": "string", "minLength": 1 },
+        "step": { "type": "string", "minLength": 1 },
+        "region": { "type": "string", "minLength": 1 },
+        "components": { "type": "object" },
+        "parameters": { "type": "object" },
+        "notes": { "type": "string" }
       }
     },
     "connection": {
       "type": "object",
+      "description": "Contact pair, tie constraint, rigid coupling, or connector declaration.",
       "additionalProperties": false,
       "required": ["id", "kind"],
       "properties": {
-        "id": {"type": "string", "minLength": 1, "maxLength": 38},
-        "kind": {"type": "string", "minLength": 1},
-        "regions": {
-          "type": "array",
-          "items": {"$ref": "#/$defs/connectionRegion"}
-        },
-        "properties": {"type": "object"},
-        "notes": {"type": "string"}
+        "id": { "type": "string", "minLength": 1, "maxLength": 38 },
+        "kind": { "type": "string", "minLength": 1 },
+        "regions": { "type": "array", "items": { "$ref": "#/$defs/connectionRegion" } },
+        "properties": { "type": "object" },
+        "notes": { "type": "string" }
       }
     },
     "connectionRegion": {
       "type": "object",
+      "description": "Named master/slave surface or node set participating in a connection.",
       "additionalProperties": false,
       "required": ["name", "role"],
       "properties": {
-        "name": {"type": "string", "minLength": 1, "maxLength": 80},
-        "role": {"type": "string", "minLength": 1}
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "role": { "type": "string", "minLength": 1 }
+      }
+    },
+    "geometry": {
+      "type": "object",
+      "description": "Part or assembly geometric entity with declared named region sets/surfaces.",
+      "additionalProperties": false,
+      "required": ["id", "kind", "source"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "kind": { "type": "string", "minLength": 1 },
+        "source": { "type": "string", "minLength": 1 },
+        "parameters": { "type": "object" },
+        "regions": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 80 } },
+        "notes": { "type": "string" }
       }
     },
     "load": {
       "type": "object",
+      "description": "External structural or thermal excitation acting in a named analysis step.",
       "additionalProperties": false,
       "required": ["id", "kind", "step", "region"],
       "properties": {
-        "id": {"type": "string", "minLength": 1, "maxLength": 38},
-        "kind": {"type": "string", "minLength": 1},
-        "step": {"type": "string", "minLength": 1},
-        "region": {"type": "string", "minLength": 1},
-        "components": {"type": "object"},
-        "amplitude": {"type": ["string", "object", "null"]},
-        "parameters": {"type": "object"},
-        "notes": {"type": "string"}
+        "id": { "type": "string", "minLength": 1, "maxLength": 38 },
+        "kind": { "type": "string", "minLength": 1 },
+        "step": { "type": "string", "minLength": 1 },
+        "region": { "type": "string", "minLength": 1 },
+        "components": { "type": "object" },
+        "amplitude": { "type": ["string", "object", "null"] },
+        "parameters": { "type": "object" },
+        "notes": { "type": "string" }
+      }
+    },
+    "material": {
+      "type": "object",
+      "description": "Constitutive material block and target section/part assignments.",
+      "additionalProperties": false,
+      "required": ["id", "kind", "properties"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 38 },
+        "kind": { "type": "string", "minLength": 1 },
+        "properties": { "type": "object" },
+        "assignments": { "type": "array" },
+        "notes": { "type": "string" }
       }
     },
     "mesh": {
       "type": "object",
+      "description": "Discretization library, element family codes, and seeding strategy.",
       "additionalProperties": false,
       "required": ["id", "geometry", "element_library", "element_types"],
       "properties": {
-        "id": {"type": "string", "minLength": 1},
-        "geometry": {"type": "string", "minLength": 1},
-        "element_library": {
-          "type": "string",
-          "enum": ["STANDARD", "EXPLICIT", "NONE"]
-        },
-        "element_types": {
-          "type": "array",
-          "items": {"type": "string", "minLength": 1}
-        },
-        "seed": {"type": ["number", "object", "null"]},
-        "controls": {"type": "object"},
-        "notes": {"type": "string"}
+        "id": { "type": "string", "minLength": 1 },
+        "geometry": { "type": "string", "minLength": 1 },
+        "element_library": { "type": "string", "enum": ["STANDARD", "EXPLICIT", "NONE"] },
+        "element_types": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "seed": { "type": ["number", "object", "null"] },
+        "controls": { "type": "object" },
+        "notes": { "type": "string" }
       }
     },
     "output": {
       "type": "object",
+      "description": "Field or history output request bound to steps, variables, and regions.",
       "additionalProperties": false,
       "required": ["id", "kind", "variables"],
       "properties": {
-        "id": {"type": "string", "minLength": 1, "maxLength": 38},
-        "kind": {"type": "string", "minLength": 1},
-        "variables": {
-          "type": "array",
-          "minItems": 1,
-          "items": {"type": "string", "minLength": 1}
-        },
-        "step": {"type": "string"},
-        "region": {"type": "string"},
-        "position": {"type": "string"},
-        "frequency": {"type": ["string", "number", "object"]},
-        "notes": {"type": "string"}
+        "id": { "type": "string", "minLength": 1, "maxLength": 38 },
+        "kind": { "type": "string", "minLength": 1 },
+        "variables": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+        "step": { "type": "string" },
+        "region": { "type": "string" },
+        "position": { "type": "string" },
+        "frequency": { "type": ["string", "number", "object"] },
+        "notes": { "type": "string" }
       }
     },
-    "acceptanceCriterion": {
+    "step": {
       "type": "object",
+      "description": "Solver step definition linked cleanly to its predecessor step.",
       "additionalProperties": false,
-      "required": ["id", "metric", "operator", "limit"],
+      "required": ["id", "kind", "previous"],
       "properties": {
-        "id": {"type": "string", "minLength": 1},
-        "metric": {"type": "string", "minLength": 1},
-        "operator": {
-          "type": "string",
-          "enum": ["<", "<=", "==", ">=", ">", "between", "approximately", "review"]
-        },
-        "limit": {},
-        "unit": {"type": "string"},
-        "region": {"type": "string"},
-        "required": {"type": "boolean"},
-        "source": {"type": "string"},
-        "notes": {"type": "string"}
+        "id": { "type": "string", "minLength": 1, "maxLength": 38 },
+        "kind": { "type": "string", "minLength": 1 },
+        "previous": { "type": "string", "minLength": 1 },
+        "parameters": { "type": "object" },
+        "notes": { "type": "string" }
+      }
+    },
+    "units": {
+      "type": "object",
+      "description": "Self-consistent six-quantity engineering unit basis.",
+      "additionalProperties": false,
+      "required": ["system", "length", "force", "mass", "time", "temperature"],
+      "properties": {
+        "system": { "type": "string", "minLength": 1 },
+        "length": { "type": "string", "minLength": 1 },
+        "force": { "type": "string", "minLength": 1 },
+        "mass": { "type": "string", "minLength": 1 },
+        "time": { "type": "string", "minLength": 1 },
+        "temperature": { "type": "string", "minLength": 1 },
+        "notes": { "type": "string" }
       }
     }
   }

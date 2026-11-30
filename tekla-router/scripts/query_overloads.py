@@ -1,94 +1,52 @@
 # -*- coding: utf-8 -*-
-"""List exact signatures for one member-name group without loading API details."""
+"""Enumerate overload signatures and exact Help IDs for a Tekla type member."""
+
+from __future__ import annotations
 
 import argparse
 
 from _tekla_db import (
-    KIND_LABELS,
-    add_directory_arguments,
-    add_version_argument,
-    compact_member_signature,
-    connect_db,
-    directory_window,
-    find_type,
-    kind_from_name,
-    print_directory_meta,
-    resolve_query_version,
-    run_cli,
+    SYMBOL_KINDS,
+    TeklaApiStore,
+    add_common_paging_flags,
+    add_common_version_flag,
+    emit_listing_header,
+    map_member_kind,
+    run_guarded_cli,
+    strip_type_prefix,
+    validate_page_window,
 )
 
+OVERLOAD_KINDS = frozenset((7, 8, 9, 12))
 
-OVERLOADABLE_KINDS = {7, 8, 9, 12}
 
-
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("type", help="Full declaring type name or exact T: key")
-    parser.add_argument("member", help="Exact member name returned by scripts/query_type_members.py")
-    parser.add_argument(
-        "--kind",
-        default="method",
-        help="method/property/constructor/operator (default: method)",
-    )
-    add_version_argument(parser)
-    add_directory_arguments(parser, include_contains=False)
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("type", help="Declaring type name or T: key")
+    parser.add_argument("member", help="Exact member identifier")
+    parser.add_argument("--kind", default="method", help="method/property/constructor/operator")
+    add_common_version_flag(parser)
+    add_common_paging_flags(parser, allow_filter=False)
     args = parser.parse_args()
-    limit, offset = directory_window(args.limit, args.offset)
-    member_kind = kind_from_name(args.kind)
-    if member_kind not in OVERLOADABLE_KINDS:
-        raise ValueError("--kind only allows method/property/constructor/operator")
 
-    conn = connect_db()
-    try:
-        year, bit = resolve_query_version(conn, args.version)
-        type_row = find_type(conn, bit, args.type)
-        parameters: tuple[object, ...] = (
-            int(type_row["id"]),
-            member_kind,
-            args.member,
-            bit,
-        )
-        where = """
-            s.parent_id = ?
-            AND s.kind = ?
-            AND s.name = ? COLLATE NOCASE
-            AND EXISTS (
-                SELECT 1 FROM revisions r
-                WHERE r.symbol_id = s.id AND (r.version_mask & ?) != 0
-            )
-        """
-        total = int(
-            conn.execute(f"SELECT count(*) FROM symbols s WHERE {where}", parameters).fetchone()[0]
-        )
-        if total == 0:
-            raise LookupError(
-                f"{type_row['symbol_key']} has no {KIND_LABELS[member_kind]} {args.member!r} in Tekla {year}"
-            )
-        rows = conn.execute(
-            f"""
-            SELECT s.name, s.symbol_key
-            FROM symbols s
-            WHERE {where}
-            ORDER BY s.symbol_key
-            LIMIT ? OFFSET ?
-            """,
-            (*parameters, limit, offset),
-        ).fetchall()
-    finally:
-        conn.close()
+    limit, offset = validate_page_window(args.limit, args.offset)
+    member_kind = map_member_kind(args.kind)
+    if member_kind not in OVERLOAD_KINDS:
+        raise ValueError("--kind must be method, property, constructor, or operator")
 
-    print(f"{KIND_LABELS[member_kind].title()} overload directory")
-    print_directory_meta(
-        year=year,
-        parent_key=type_row["symbol_key"],
-        total=total,
-        offset=offset,
-        count=len(rows),
+    store = TeklaApiStore()
+    year, bit = store.resolve_year_bit(args.version)
+    t_row, total, rows = store.list_overloads(bit, args.type, args.member, member_kind, limit, offset)
+
+    print(f"{SYMBOL_KINDS[member_kind].title()} overload directory")
+    emit_listing_header(
+        year=year, total=total, offset=offset, shown=len(rows), parent_key=t_row["symbol_key"]
     )
-    for row in rows:
-        signature = compact_member_signature(type_row["symbol_key"], row["symbol_key"])
-        print(f"- {signature} [{row['symbol_key']}]")
+    for r in rows:
+        sig = strip_type_prefix(t_row["symbol_key"], r["symbol_key"])
+        print(f"- {sig} [{r['symbol_key']}]")
+    return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(run_cli(main))
+    raise SystemExit(run_guarded_cli(main))

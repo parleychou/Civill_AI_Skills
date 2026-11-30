@@ -1,84 +1,46 @@
 # -*- coding: utf-8 -*-
-"""List one kind of type directly contained by a namespace or another type."""
+"""List classes, interfaces, structures, enums, or delegates under a namespace or parent type."""
+
+from __future__ import annotations
 
 import argparse
 
 from _tekla_db import (
-    KIND_LABELS,
-    add_directory_arguments,
-    add_version_argument,
-    connect_db,
-    directory_window,
-    find_container,
-    print_directory_meta,
-    resolve_query_version,
-    run_cli,
-    type_kind_from_name,
+    SYMBOL_KINDS,
+    TeklaApiStore,
+    add_common_paging_flags,
+    add_common_version_flag,
+    emit_listing_header,
+    map_type_kind,
+    run_guarded_cli,
+    validate_page_window,
 )
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("parent", help="Exact N:/T: parent key, full namespace, or full type name")
-    parser.add_argument(
-        "--kind",
-        required=True,
-        help="class/interface/structure/enumeration/delegate",
-    )
-    add_version_argument(parser)
-    add_directory_arguments(parser)
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("parent", help="Parent namespace or N:/T: symbol key")
+    parser.add_argument("--kind", required=True, help="class/interface/structure/enumeration/delegate")
+    add_common_version_flag(parser)
+    add_common_paging_flags(parser)
     args = parser.parse_args()
-    limit, offset = directory_window(args.limit, args.offset)
-    type_kind = type_kind_from_name(args.kind)
-    contains = (args.contains or "").strip()
 
-    conn = connect_db()
-    try:
-        year, bit = resolve_query_version(conn, args.version)
-        parent = find_container(conn, bit, args.parent)
-        where = """
-            s.parent_id = ?
-            AND s.kind = ?
-            AND EXISTS (
-                SELECT 1 FROM revisions r
-                WHERE r.symbol_id = s.id AND (r.version_mask & ?) != 0
-            )
-            AND (? = '' OR instr(lower(s.name), lower(?)) > 0)
-        """
-        parameters: tuple[object, ...] = (
-            int(parent["id"]),
-            type_kind,
-            bit,
-            contains,
-            contains,
-        )
-        total = int(
-            conn.execute(f"SELECT count(*) FROM symbols s WHERE {where}", parameters).fetchone()[0]
-        )
-        rows = conn.execute(
-            f"""
-            SELECT s.kind, s.name, s.symbol_key
-            FROM symbols s
-            WHERE {where}
-            ORDER BY s.name COLLATE NOCASE, s.symbol_key
-            LIMIT ? OFFSET ?
-            """,
-            (*parameters, limit, offset),
-        ).fetchall()
-    finally:
-        conn.close()
-
-    print(f"{KIND_LABELS[type_kind].title()} directory")
-    print_directory_meta(
-        year=year,
-        parent_key=parent["symbol_key"],
-        total=total,
-        offset=offset,
-        count=len(rows),
+    limit, offset = validate_page_window(args.limit, args.offset)
+    kind_id = map_type_kind(args.kind)
+    store = TeklaApiStore()
+    year, bit = store.resolve_year_bit(args.version)
+    parent, total, rows = store.list_child_types(
+        bit, args.parent, kind_id, (args.contains or "").strip(), limit, offset
     )
-    for row in rows:
-        print(f"- {row['name']} ({KIND_LABELS[row['kind']]}) [{row['symbol_key']}]")
+
+    print(f"{SYMBOL_KINDS[kind_id].title()} directory")
+    emit_listing_header(
+        year=year, total=total, offset=offset, shown=len(rows), parent_key=parent["symbol_key"]
+    )
+    for r in rows:
+        print(f"- {r['name']} ({SYMBOL_KINDS[int(r['kind'])]}) [{r['symbol_key']}]")
+    return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(run_cli(main))
+    raise SystemExit(run_guarded_cli(main))

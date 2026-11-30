@@ -1,300 +1,29 @@
-"""Deterministic navigation of schema-v6 Abaqus API documentation.
-
-``functions.object_name`` preserves the source documentation heading.  Runtime
-queries use the separate ``callables`` table, whose canonical identity is the
-actual receiver and method, for example ``Part.BaseShellRevolve``.
-Documented attributes and repositories use ``object_members`` with identities
-such as ``Part.cells`` and ``Mdb.models``.
-"""
+# -*- coding: utf-8 -*-
+"""Clean-room read-only Abaqus API SQLite store (modules, callables, members)."""
 
 from __future__ import annotations
 
 import json
 import re
 import sqlite3
-import sys
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 
-_BACKEND_DIR = Path(__file__).resolve().parents[4]
-if str(_BACKEND_DIR) not in sys.path:
-    sys.path.insert(0, str(_BACKEND_DIR))
+_DB_DIR = Path(__file__).resolve().parent.parent / "references"
+_active_release: Optional[str] = None
 
-import sqlite3
-
-def connect_db(path):
-    """Connect to SQLite database."""
-    return sqlite3.connect(str(path))
-  # noqa: E402
-
-
-_DB_DIR = Path(__file__).parent.parent / "references"
-_current_version: str | None = None
-_MAX_LIMIT = 100
-_METHOD_DETAIL_LIMIT = 12_000
-_CALLABLE_ROWS_CACHE: dict[str, list[sqlite3.Row]] = {}
-_OBJECT_MEMBER_ROWS_CACHE: dict[str, list[sqlite3.Row]] = {}
-_CALLABLE_SELECT = """
-SELECT f.*,
-       parent.name || '/' || f.object_name AS object_path,
-       parent.name AS module_name,
-       c.receiver_name,
-       c.canonical_call,
-       c.access_path AS callable_access_path,
-       c.receiver_source
-FROM callables c
-JOIN functions f ON f.id = c.function_id
-JOIN modules parent ON parent.id = f.module_id
-"""
-_OBJECT_MEMBER_SELECT = """
-SELECT om.*,
-       parent.name AS module_name,
-       om.object_name || '.' || om.name AS canonical_member
-FROM object_members om
-JOIN modules parent ON parent.id = om.module_id
-"""
-
-
-def set_abaqus_version(version: str | None) -> None:
-    """Set the active Abaqus release year for subsequent API queries."""
-    global _current_version
-    _current_version = version
-
-
-def _get_db_path() -> Path:
-    """Resolve the SQLite DB path for the selected or latest bundled release."""
-    if _current_version:
-        return _DB_DIR / f"abaqus_api_{_current_version}.db"
-    candidates = sorted(_DB_DIR.glob("abaqus_api_*.db"), reverse=True)
-    for candidate in candidates:
-        try:
-            conn = connect_db(candidate)
-            version = conn.execute(
-                "SELECT value FROM db_meta WHERE key = 'schema_version'"
-            ).fetchone()
-            conn.close()
-        except Exception:
-            continue
-        if version and version[0] == "6":
-            return candidate
-    return _DB_DIR / "abaqus_api_2024.db"
-
-
-def get_abaqus_api_db_path() -> Path:
-    """Return the currently selected Abaqus API SQLite DB path."""
-    return _get_db_path()
-
-
-def _get_db() -> sqlite3.Connection:
-    """Open the bundled SQLite API database read-only and verify expected tables."""
-    # connect_db handles plaintext development DBs and encrypted packaged DBs.
-    conn = connect_db(_get_db_path())
-    conn.row_factory = sqlite3.Row
-    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    if not {"modules", "functions", "callables", "object_members"}.issubset(tables):
-        conn.close()
-        raise RuntimeError(
-            f"Unsupported Abaqus API database schema at {_get_db_path()}; "
-            "rebuild it with scripts/abaqus_api_docs/build_versioned_db.py"
-        )
-    module_columns = {row[1] for row in conn.execute("PRAGMA table_info(modules)")}
-    function_columns = {row[1] for row in conn.execute("PRAGMA table_info(functions)")}
-    schema = conn.execute("SELECT value FROM db_meta WHERE key = 'schema_version'").fetchone()
-    if (
-        not schema
-        or schema[0] != "6"
-        or module_columns != {"id", "name", "path", "description"}
-        or "object_name" not in function_columns
-    ):
-        conn.close()
-        raise RuntimeError(
-            f"Unsupported Abaqus API database schema at {_get_db_path()}; "
-            "schema v6 with callable and object-member contracts is required"
-        )
-    return conn
-
-
-def _bounded_limit(limit: int) -> int:
-    """Clamp caller-provided result limits within safe bounds."""
-    return max(1, min(int(limit), _MAX_LIMIT))
-
-
-def _preview(content: str | None, max_len: int = 500) -> str:
-    """Strip whitespace and format a bounded-length text preview."""
-    if not content:
-        return ""
-    value = content.strip()
-    return value if len(value) <= max_len else value[:max_len].rstrip() + "..."
-
-
-def _canonical(value: str | None) -> str:
-    """Normalize casing, whitespace, and trailing parens for lenient comparisons."""
-    value = (value or "").strip().casefold()
-    value = re.sub(r"\(\s*\.\.\.\s*\)\s*$", "", value)
-    value = re.sub(r"\(\s*\)\s*$", "", value)
-    return re.sub(r"\s+", " ", value)
-
-
-def _purpose_from_content(content: str | None, max_len: int = 220) -> str:
-    """Extract the first descriptive purpose paragraph from raw documentation text."""
-    if not content:
-        return ""
-    text = content.replace("\ufb01", "fi").replace("\ufb02", "fl")
-    text = re.sub(r"^#{3,5}\s+[^\n]+\n+", "", text.strip())
-    for paragraph in re.split(r"\n\s*\n", text):
-        compact = re.sub(r"\s+", " ", paragraph).strip()
-        if compact and not compact.startswith("**"):
-            return _preview(compact, max_len)
-    return ""
-
-
-def _row_purpose(row: sqlite3.Row, max_len: int = 220) -> str:
-    """Return structured purpose text, falling back to body paragraph extraction."""
-    return _preview(row["purpose"], max_len) or _purpose_from_content(row["content"], max_len)
-
-
-def _json_list(value: str | None) -> list[Any]:
-    """Safely parse a JSON list column, returning an empty list on failure."""
-    if not value:
-        return []
-    try:
-        parsed = json.loads(value)
-    except (TypeError, ValueError):
-        return []
-    return parsed if isinstance(parsed, list) else []
-
-
-def _all_callable_rows() -> list[sqlite3.Row]:
-    """Load all callable rows for the active release with in-process caching."""
-    cache_key = str(_get_db_path().resolve())
-    cached = _CALLABLE_ROWS_CACHE.get(cache_key)
-    if cached is not None:
-        return cached
-    conn = _get_db()
-    try:
-        rows = conn.execute(
-            _CALLABLE_SELECT + " ORDER BY c.canonical_call, f.module_priority, f.variant"
-        ).fetchall()
-    finally:
-        conn.close()
-    _CALLABLE_ROWS_CACHE[cache_key] = rows
-    return rows
-
-
-def _all_object_member_rows() -> list[sqlite3.Row]:
-    """Load all object member rows for the active release with in-process caching."""
-    cache_key = str(_get_db_path().resolve())
-    cached = _OBJECT_MEMBER_ROWS_CACHE.get(cache_key)
-    if cached is not None:
-        return cached
-    conn = _get_db()
-    try:
-        rows = conn.execute(
-            _OBJECT_MEMBER_SELECT + " ORDER BY om.object_name, om.name, parent.name, om.source_url"
-        ).fetchall()
-    finally:
-        conn.close()
-    _OBJECT_MEMBER_ROWS_CACHE[cache_key] = rows
-    return rows
-
-
-def _render_arguments(value: str | None) -> list[str]:
-    """Format structured parameter JSON into Markdown bullet lines."""
-    items = _json_list(value)
-    if not items:
-        return ["None."]
-    lines: list[str] = []
-    for item in items:
-        if not isinstance(item, dict) or not item.get("name"):
-            continue
-        if lines:
-            lines.append("")
-        lines.append(str(item["name"]))
-        lines.append("")
-        lines.append(str(item.get("description") or item.get("type") or ""))
-    return lines or ["None."]
-
-
-def _render_method_detail(
-    row: sqlite3.Row,
-    access_paths: list[str] | None = None,
-) -> str:
-    """Render a callable method row into a consistent contract specification."""
-    parts = [f"##### {row['syntax']}"]
-    if (
-        "documented_name" in row.keys()
-        and row["documented_name"]
-        and row["documented_name"] != row["name"]
-    ):
-        parts.extend(
-            (
-                "",
-                "**Documented heading**",
-                str(row["documented_name"]),
-            )
-        )
-    if row["purpose"]:
-        parts.extend(("", row["purpose"]))
-    parts.extend(("", "**Path**"))
-    paths = _json_list(row["access_paths"]) if access_paths is None else access_paths
-    if paths:
-        parts.extend(str(path) for path in paths)
-    else:
-        parts.append("None.")
-    parts.extend(("", "**Required arguments**", ""))
-    parts.extend(_render_arguments(row["required_arguments"]))
-    parts.extend(("", "**Optional arguments**", ""))
-    parts.extend(_render_arguments(row["optional_arguments"]))
-    parts.extend(("", "**Return value**", "", row["returns"] or "None."))
-    parts.extend(("", "**Exceptions**", "", row["exceptions"] or "None."))
-    if row["notes"]:
-        parts.extend(("", "**Table data**", "", row["notes"]))
-    return "\n".join(parts)
-
-
-def _normalize_call(value: str) -> str:
-    """Normalize canonical symbols by stripping trailing empty parens and whitespace."""
-    value = value.strip()
-    value = re.sub(r"\(\s*\.\.\.\s*\)\s*$", "", value)
-    value = re.sub(r"\(\s*\)\s*$", "", value)
-    return re.sub(r"\s+", "", value)
-
-
-_INTENT_STOPWORDS = {
-    "a",
-    "an",
-    "and",
-    "by",
-    "for",
-    "from",
-    "in",
-    "into",
-    "of",
-    "on",
-    "the",
-    "to",
-    "using",
-    "with",
+_STOP_WORDS: Set[str] = {
+    "a", "an", "and", "by", "for", "from", "in", "into", "of", "on", "the", "to", "using", "with",
 }
-_GENERIC_ACTIONS = {
-    "add",
-    "access",
-    "build",
-    "construct",
-    "create",
-    "draw",
-    "generate",
-    "get",
-    "make",
-    "query",
-    "read",
-    "return",
-    "use",
+_WEAK_VERBS: Set[str] = {
+    "access", "add", "build", "construct", "create", "draw", "generate",
+    "get", "make", "query", "read", "return", "use",
 }
-_CHINESE_INTENT_TERMS: dict[str, str] = {}
-_INTENT_ALIASES = {
+_SYNONYMS: Dict[str, Set[str]] = {
     "3d": {"3d", "three", "dimensional", "dimensionality", "three_d"},
+    "attribute": {"attribute", "attributes", "member", "members"},
     "cell": {"cell", "cells"},
     "cells": {"cell", "cells"},
     "construct": {"construct", "constructs", "create", "creates"},
@@ -302,507 +31,504 @@ _INTENT_ALIASES = {
     "deformable": {"deformable", "deformable_body"},
     "draw": {"construct", "constructs", "create", "creates", "draw"},
     "extrude": {"extrude", "extruded", "extruding", "extrusion"},
-    "part": {"part", "parts"},
-    "parts": {"part", "parts"},
     "model": {"model", "models"},
     "models": {"model", "models"},
-    "repository": {"repositories", "repository"},
-    "attribute": {"attribute", "attributes", "member", "members"},
+    "part": {"part", "parts"},
+    "parts": {"part", "parts"},
     "rectangle": {"rectangle", "rectangular"},
+    "repository": {"repositories", "repository"},
     "sketch": {"constrained", "constrainedsketch", "sketch"},
     "solid": {"solid", "solids"},
     "volume": {"volume", "volumetric"},
 }
 
 
-def _split_search_tokens(value: str | None) -> set[str]:
-    """Tokenize natural-language descriptions and CamelCase API symbols for search."""
-    text = value or ""
-    for chinese, english in _CHINESE_INTENT_TERMS.items():
-        text = text.replace(chinese, f" {english} ")
-    text = re.sub(r"\b3\s*d\b", " 3d ", text, flags=re.IGNORECASE)
-    text = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text)
-    text = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1 \2", text)
-    text = text.casefold().replace("three-dimensional", "3d")
-    return {
-        token for token in re.findall(r"3d|[a-z][a-z0-9_]*", text) if token not in _INTENT_STOPWORDS
-    }
+def set_abaqus_version(version: Optional[str]) -> None:
+    global _active_release
+    _active_release = str(version).strip() if version else None
 
 
-def _intent_groups(query: str) -> list[tuple[str, set[str], bool]]:
-    """Expand query tokens into (token, alias_set, is_generic) groups."""
-    groups: list[tuple[str, set[str], bool]] = []
-    for token in _split_search_tokens(query):
-        aliases = set(_INTENT_ALIASES.get(token, {token}))
-        groups.append((token, aliases, token in _GENERIC_ACTIONS))
-    return sorted(groups, key=lambda item: (item[2], item[0]))
-
-
-def _field_match(aliases: set[str], tokens: set[str]) -> bool:
-    """Return True when any alias in a group intersects target field tokens."""
-    return bool(aliases & tokens)
-
-
-def _callable_intent_score(
-    row: sqlite3.Row,
-    groups: list[tuple[str, set[str], bool]],
-) -> tuple[float, list[str], int]:
-    """Score a callable variant against intent tokens and return matched terms.
-
-    Method names and receiver objects outrank body prose so generic verbs do not
-    bury target APIs.
-    """
-    method_tokens = _split_search_tokens(row["name"])
-    receiver_tokens = _split_search_tokens(row["receiver_name"])
-    canonical_tokens = _split_search_tokens(row["canonical_call"])
-    purpose_tokens = _split_search_tokens(row["purpose"])
-    content_tokens = _split_search_tokens(row["content"])
-    matched: list[str] = []
-    meaningful = sum(not generic for _token, _aliases, generic in groups)
-    score = 0.0
-    meaningful_matched = 0
-    generic_matched = 0
-    for token, aliases, generic in groups:
-        token_score = 0.0
-        if _field_match(aliases, method_tokens):
-            token_score = 12.0
-        elif _field_match(aliases, receiver_tokens):
-            # Simple receiver names (Cell, Part, Model) carry strong signal; compound
-            # receivers add weight without overriding true factory constructors.
-            token_score = 15.0 if len(receiver_tokens) == 1 and token in receiver_tokens else 10.0
-        elif _field_match(aliases, canonical_tokens):
-            token_score = 6.0
-        elif _field_match(aliases, purpose_tokens):
-            token_score = 4.0
-        elif _field_match(aliases, content_tokens):
-            token_score = 1.0
-        if not token_score:
+def get_abaqus_api_db_path() -> Path:
+    if _active_release:
+        return _DB_DIR / f"abaqus_api_{_active_release}.db"
+    for cand in sorted(_DB_DIR.glob("abaqus_api_*.db"), reverse=True):
+        try:
+            with sqlite3.connect(f"{cand.resolve().as_uri()}?mode=ro", uri=True) as conn:
+                row = conn.execute("SELECT value FROM db_meta WHERE key = 'schema_version'").fetchone()
+                if row and str(row[0]) == "6":
+                    return cand
+        except sqlite3.Error:
             continue
-        matched.append(token)
-        if generic:
-            generic_matched += 1
-            token_score *= 0.5
-        else:
-            meaningful_matched += 1
-        score += token_score
-    if any(generic for _token, _aliases, generic in groups) and not generic_matched:
-        score -= 10.0
-    if meaningful and meaningful_matched == meaningful:
-        score += 10.0
-    elif meaningful_matched:
-        score += 2.0 * meaningful_matched
-    return score, matched, meaningful_matched
+    return _DB_DIR / "abaqus_api_2024.db"
 
 
-def find_callable_candidates(query: str, limit: int = 5) -> list[dict[str, Any]]:
-    """Search canonical calls by operation intent and return top-K candidates.
+def _strip_call_parens(text: str) -> str:
+    cleaned = text.strip()
+    cleaned = re.sub(r"\(\s*\.\.\.\s*\)\s*$", "", cleaned)
+    cleaned = re.sub(r"\(\s*\)\s*$", "", cleaned)
+    return re.sub(r"\s+", "", cleaned)
 
-    Retains receiver context, overloads, and contract metadata for review.
-    """
-    clean = query.strip()
-    if not clean:
+
+def _collapse_ws(text: Optional[str], max_chars: int = 400) -> str:
+    body = re.sub(r"\s+", " ", text or "").strip()
+    return body if len(body) <= max_chars else body[: max_chars - 3].rstrip() + "..."
+
+
+def _decode_json_list(raw: Optional[str]) -> List[Any]:
+    if not raw:
         return []
-    groups = _intent_groups(clean)
-    if not groups:
+    try:
+        data = json.loads(raw)
+        return data if isinstance(data, list) else []
+    except (TypeError, ValueError):
         return []
-    rows = _all_callable_rows()
-
-    aggregated: dict[str, dict[str, Any]] = {}
-    for row in rows:
-        score, matched, meaningful_matched = _callable_intent_score(row, groups)
-        if score <= 0:
-            continue
-        key = str(row["canonical_call"]).casefold()
-        candidate = aggregated.get(key)
-        if candidate is None:
-            candidate = {
-                "canonical_call": str(row["canonical_call"]),
-                "receiver_name": str(row["receiver_name"]),
-                "purpose": _row_purpose(row),
-                "score": score,
-                "matched_terms": matched,
-                "meaningful_matched": meaningful_matched,
-                "variant_count": 1,
-                "_variant_keys": {(row["source_url"], row["object_name"], int(row["variant"]))},
-            }
-            aggregated[key] = candidate
-            continue
-        variant_key = (row["source_url"], row["object_name"], int(row["variant"]))
-        candidate["_variant_keys"].add(variant_key)
-        candidate["variant_count"] = len(candidate["_variant_keys"])
-        if score > candidate["score"]:
-            candidate.update(
-                purpose=_row_purpose(row),
-                score=score,
-                matched_terms=matched,
-                meaningful_matched=meaningful_matched,
-            )
-
-    meaningful_total = sum(not generic for _token, _aliases, generic in groups)
-    ranked = sorted(
-        aggregated.values(),
-        key=lambda item: (
-            -int(item["meaningful_matched"] == meaningful_total),
-            -float(item["score"]),
-            str(item["canonical_call"]).casefold(),
-        ),
-    )[: _bounded_limit(limit)]
-    for candidate in ranked:
-        candidate.pop("_variant_keys", None)
-        coverage = int(candidate["meaningful_matched"])
-        if meaningful_total and coverage == meaningful_total:
-            candidate["confidence"] = "HIGH"
-        elif coverage >= max(1, meaningful_total - 1):
-            candidate["confidence"] = "MEDIUM"
-        else:
-            candidate["confidence"] = "LOW"
-    return ranked
 
 
-def _member_intent_score(
-    row: sqlite3.Row,
-    groups: list[tuple[str, set[str], bool]],
-    query: str,
-) -> tuple[float, list[str], int]:
-    """Score an object member candidate against intent token groups."""
-    member_tokens = _split_search_tokens(row["name"])
-    owner_tokens = _split_search_tokens(row["object_name"])
-    canonical_tokens = _split_search_tokens(row["canonical_member"])
-    value_type_tokens = _split_search_tokens(row["value_type"])
-    description_tokens = _split_search_tokens(row["description"])
-    kind_tokens = _split_search_tokens(row["member_kind"])
-    matched: list[str] = []
-    meaningful = sum(not generic for _token, _aliases, generic in groups)
-    meaningful_matched = 0
-    generic_matched = 0
-    score = 0.0
-    for token, aliases, generic in groups:
-        token_score = 0.0
-        if _field_match(aliases, member_tokens):
-            token_score = 14.0
-        elif _field_match(aliases, owner_tokens):
-            token_score = 15.0
-        elif _field_match(aliases, kind_tokens):
-            token_score = 10.0
-        elif _field_match(aliases, canonical_tokens):
-            token_score = 7.0
-        elif _field_match(aliases, value_type_tokens):
-            token_score = 6.0
-        elif _field_match(aliases, description_tokens):
-            token_score = 2.0
-        if not token_score:
-            continue
-        matched.append(token)
-        if generic:
-            generic_matched += 1
-            token_score *= 0.5
-        else:
-            meaningful_matched += 1
-        score += token_score
-    if any(generic for _token, _aliases, generic in groups) and not generic_matched:
-        score -= 8.0
-    if meaningful and meaningful_matched == meaningful:
-        score += 10.0
-    elif meaningful_matched:
-        score += 2.0 * meaningful_matched
-    normalized_query = re.sub(r"\s+", "", query).casefold()
-    normalized_member = str(row["canonical_member"]).casefold()
-    if normalized_query == normalized_member:
-        score += 30.0
-    return score, matched, meaningful_matched
+def _tokenize_symbol(text: Optional[str]) -> Set[str]:
+    if not text:
+        return set()
+    s = re.sub(r"\b3\s*d\b", " 3d ", text, flags=re.IGNORECASE)
+    s = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", s)
+    s = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1 \2", s)
+    s = s.casefold().replace("three-dimensional", "3d")
+    return {tok for tok in re.findall(r"3d|[a-z][a-z0-9_]*", s) if tok not in _STOP_WORDS}
 
 
-def find_object_member_candidates(
-    query: str,
-    limit: int = 5,
-) -> list[dict[str, Any]]:
-    """Search documented object attributes and repositories by intent."""
-    clean = query.strip()
-    if not clean:
+def _extract_purpose(row: sqlite3.Row, max_chars: int = 220) -> str:
+    direct = _collapse_ws(row["purpose"], max_chars)
+    if direct:
+        return direct
+    for para in re.split(r"\r?\n\s*\r?\n", row["content"] or ""):
+        txt = _collapse_ws(para, max_chars)
+        if txt and not txt.startswith(("#", "**", "Path", "Parameters")):
+            return txt
+    return ""
+
+
+class AbaqusDocStore:
+    """In-memory cached read-only facade over one Abaqus schema-v6 SQLite release."""
+
+    _call_cache: Dict[str, List[sqlite3.Row]] = {}
+    _member_cache: Dict[str, List[sqlite3.Row]] = {}
+
+    def __init__(self, db_path: Optional[Path] = None) -> None:
+        self.db_path = Path(db_path) if db_path else get_abaqus_api_db_path()
+
+    def _connect(self) -> sqlite3.Connection:
+        resolved = self.db_path.resolve()
+        try:
+            conn = sqlite3.connect(f"{resolved.as_uri()}?mode=ro", uri=True)
+        except sqlite3.Error:
+            conn = sqlite3.connect(str(resolved))
+        conn.row_factory = sqlite3.Row
+        present = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if not {"modules", "functions", "callables", "object_members"}.issubset(present):
+            conn.close()
+            raise RuntimeError(f"Invalid Abaqus schema in {self.db_path}")
+        return conn
+
+    def callable_rows(self) -> List[sqlite3.Row]:
+        key = str(self.db_path.resolve())
+        if key not in self._call_cache:
+            sql = """
+                SELECT f.*, m.name || '/' || f.object_name AS object_path,
+                       m.name AS module_name, c.receiver_name, c.canonical_call,
+                       c.access_path AS callable_access_path, c.receiver_source
+                FROM callables c
+                JOIN functions f ON f.id = c.function_id
+                JOIN modules m ON m.id = f.module_id
+                ORDER BY c.canonical_call, f.module_priority, f.variant
+            """
+            with self._connect() as conn:
+                self._call_cache[key] = conn.execute(sql).fetchall()
+        return self._call_cache[key]
+
+    def member_rows(self) -> List[sqlite3.Row]:
+        key = str(self.db_path.resolve())
+        if key not in self._member_cache:
+            sql = """
+                SELECT om.*, m.name AS module_name,
+                       om.object_name || '.' || om.name AS canonical_member
+                FROM object_members om
+                JOIN modules m ON m.id = om.module_id
+                ORDER BY om.object_name, om.name, m.name, om.source_url
+            """
+            with self._connect() as conn:
+                self._member_cache[key] = conn.execute(sql).fetchall()
+        return self._member_cache[key]
+
+    @staticmethod
+    def _build_query_groups(query: str) -> List[Tuple[str, Set[str], bool]]:
+        groups = [
+            (tok, set(_SYNONYMS.get(tok, {tok})), tok in _WEAK_VERBS)
+            for tok in _tokenize_symbol(query)
+        ]
+        groups.sort(key=lambda item: (item[2], item[0]))
+        return groups
+
+    @staticmethod
+    def _assign_confidence(meaningful_hits: int, meaningful_total: int) -> str:
+        if meaningful_total and meaningful_hits >= meaningful_total:
+            return "HIGH"
+        if meaningful_hits >= max(1, meaningful_total - 1):
+            return "MEDIUM"
+        return "LOW"
+
+    def search_callables(self, query: str, limit: int = 5) -> List[Dict[str, Any]]:
+        clean = query.strip()
+        groups = self._build_query_groups(clean)
+        if not clean or not groups:
+            return []
+        meaningful_total = sum(not weak for _, _, weak in groups)
+        has_weak = any(weak for _, _, weak in groups)
+        by_call: Dict[str, Dict[str, Any]] = {}
+
+        for row in self.callable_rows():
+            fn_toks = _tokenize_symbol(row["name"])
+            rcv_toks = _tokenize_symbol(row["receiver_name"])
+            call_toks = _tokenize_symbol(row["canonical_call"])
+            purp_toks = _tokenize_symbol(row["purpose"])
+            body_toks = _tokenize_symbol(row["content"])
+
+            score = 0.0
+            hits: List[str] = []
+            strong_hits = 0
+            weak_hits = 0
+            for tok, aliases, weak in groups:
+                w = 0.0
+                if aliases & fn_toks:
+                    w = 12.0
+                elif aliases & rcv_toks:
+                    w = 15.0 if len(rcv_toks) == 1 and tok in rcv_toks else 10.0
+                elif aliases & call_toks:
+                    w = 6.0
+                elif aliases & purp_toks:
+                    w = 4.0
+                elif aliases & body_toks:
+                    w = 1.0
+                if not w:
+                    continue
+                hits.append(tok)
+                if weak:
+                    weak_hits += 1
+                    w *= 0.5
+                else:
+                    strong_hits += 1
+                score += w
+
+            if has_weak and weak_hits == 0:
+                score -= 10.0
+            if meaningful_total and strong_hits == meaningful_total:
+                score += 10.0
+            elif strong_hits:
+                score += 2.0 * strong_hits
+            if score <= 0:
+                continue
+
+            key = str(row["canonical_call"]).casefold()
+            vkey = (row["source_url"], row["object_name"], int(row["variant"]))
+            entry = by_call.get(key)
+            if entry is None:
+                by_call[key] = {
+                    "canonical_call": str(row["canonical_call"]),
+                    "receiver_name": str(row["receiver_name"]),
+                    "purpose": _extract_purpose(row),
+                    "score": score,
+                    "matched_terms": hits,
+                    "meaningful_matched": strong_hits,
+                    "_variants": {vkey},
+                }
+            else:
+                entry["_variants"].add(vkey)
+                if score > entry["score"]:
+                    entry.update(
+                        purpose=_extract_purpose(row),
+                        score=score,
+                        matched_terms=hits,
+                        meaningful_matched=strong_hits,
+                    )
+
+        ranked = sorted(
+            by_call.values(),
+            key=lambda it: (
+                -int(it["meaningful_matched"] == meaningful_total),
+                -float(it["score"]),
+                str(it["canonical_call"]).casefold(),
+            ),
+        )[: max(1, min(limit, 100))]
+        for item in ranked:
+            item["variant_count"] = len(item.pop("_variants"))
+            item["confidence"] = self._assign_confidence(int(item["meaningful_matched"]), meaningful_total)
+        return ranked
+
+    def search_members(self, query: str, limit: int = 5) -> List[Dict[str, Any]]:
+        clean = query.strip()
+        groups = self._build_query_groups(clean)
+        if not clean or not groups:
+            return []
+        meaningful_total = sum(not weak for _, _, weak in groups)
+        has_weak = any(weak for _, _, weak in groups)
+        norm_q = re.sub(r"\s+", "", clean).casefold()
+        by_member: Dict[str, Dict[str, Any]] = {}
+
+        for row in self.member_rows():
+            name_toks = _tokenize_symbol(row["name"])
+            owner_toks = _tokenize_symbol(row["object_name"])
+            canon_toks = _tokenize_symbol(row["canonical_member"])
+            type_toks = _tokenize_symbol(row["value_type"])
+            desc_toks = _tokenize_symbol(row["description"])
+            kind_toks = _tokenize_symbol(row["member_kind"])
+
+            score = 0.0
+            hits: List[str] = []
+            strong_hits = 0
+            weak_hits = 0
+            for tok, aliases, weak in groups:
+                w = 0.0
+                if aliases & name_toks:
+                    w = 14.0
+                elif aliases & owner_toks:
+                    w = 15.0
+                elif aliases & kind_toks:
+                    w = 10.0
+                elif aliases & canon_toks:
+                    w = 7.0
+                elif aliases & type_toks:
+                    w = 6.0
+                elif aliases & desc_toks:
+                    w = 2.0
+                if not w:
+                    continue
+                hits.append(tok)
+                if weak:
+                    weak_hits += 1
+                    w *= 0.5
+                else:
+                    strong_hits += 1
+                score += w
+
+            if has_weak and weak_hits == 0:
+                score -= 8.0
+            if meaningful_total and strong_hits == meaningful_total:
+                score += 10.0
+            elif strong_hits:
+                score += 2.0 * strong_hits
+            if norm_q == str(row["canonical_member"]).casefold():
+                score += 30.0
+            if score <= 0:
+                continue
+
+            key = str(row["canonical_member"]).casefold()
+            cur = by_member.get(key)
+            if cur is None or score > cur["score"]:
+                by_member[key] = {
+                    "canonical_member": str(row["canonical_member"]),
+                    "object_name": str(row["object_name"]),
+                    "name": str(row["name"]),
+                    "member_kind": str(row["member_kind"]),
+                    "value_type": str(row["value_type"] or ""),
+                    "description": str(row["description"] or ""),
+                    "access_paths": _decode_json_list(row["access_paths"]),
+                    "score": score,
+                    "matched_terms": hits,
+                    "meaningful_matched": strong_hits,
+                }
+
+        ranked = sorted(
+            by_member.values(),
+            key=lambda it: (
+                -int(it["meaningful_matched"] == meaningful_total),
+                -float(it["score"]),
+                str(it["canonical_member"]).casefold(),
+            ),
+        )[: max(1, min(limit, 100))]
+        for item in ranked:
+            item["confidence"] = self._assign_confidence(int(item["meaningful_matched"]), meaningful_total)
+        return ranked
+
+
+def get_callable_contracts(canonical_call: str) -> List[Dict[str, Any]]:
+    norm = _strip_call_parens(canonical_call)
+    if "." not in norm:
         return []
-    groups = _intent_groups(clean)
-    if not groups:
-        return []
-    aggregated: dict[str, dict[str, Any]] = {}
-    for row in _all_object_member_rows():
-        score, matched, meaningful_matched = _member_intent_score(
-            row,
-            groups,
-            clean,
-        )
-        if score <= 0:
+    store = AbaqusDocStore()
+    matched = [r for r in store.callable_rows() if str(r["canonical_call"]).casefold() == norm.casefold()]
+    matched.sort(key=lambda r: (int(r["module_priority"]), int(r["variant"]), str(r["module_name"]), str(r["object_name"])))
+    out: List[Dict[str, Any]] = []
+    seen: Set[Tuple[str, str, int]] = set()
+    for r in matched:
+        k = (str(r["source_url"]), str(r["object_name"]), int(r["variant"]))
+        if k in seen:
             continue
-        key = str(row["canonical_member"]).casefold()
-        candidate = aggregated.get(key)
-        if candidate is None or score > candidate["score"]:
-            aggregated[key] = {
-                "canonical_member": str(row["canonical_member"]),
-                "object_name": str(row["object_name"]),
-                "name": str(row["name"]),
-                "member_kind": str(row["member_kind"]),
-                "value_type": str(row["value_type"] or ""),
-                "description": str(row["description"] or ""),
-                "access_paths": _json_list(row["access_paths"]),
-                "score": score,
-                "matched_terms": matched,
-                "meaningful_matched": meaningful_matched,
-            }
-    meaningful_total = sum(not generic for _token, _aliases, generic in groups)
-    ranked = sorted(
-        aggregated.values(),
-        key=lambda item: (
-            -int(item["meaningful_matched"] == meaningful_total),
-            -float(item["score"]),
-            str(item["canonical_member"]).casefold(),
-        ),
-    )[: _bounded_limit(limit)]
-    for candidate in ranked:
-        coverage = int(candidate["meaningful_matched"])
-        if meaningful_total and coverage == meaningful_total:
-            candidate["confidence"] = "HIGH"
-        elif coverage >= max(1, meaningful_total - 1):
-            candidate["confidence"] = "MEDIUM"
-        else:
-            candidate["confidence"] = "LOW"
-    return ranked
+        seen.add(k)
+        out.append({
+            "canonical_call": str(r["canonical_call"]),
+            "receiver_name": str(r["receiver_name"]),
+            "module_name": str(r["module_name"]),
+            "object_name": str(r["object_name"]),
+            "syntax": str(r["syntax"]),
+            "purpose": _extract_purpose(r),
+            "required_arguments": _decode_json_list(r["required_arguments"]),
+            "optional_arguments": _decode_json_list(r["optional_arguments"]),
+            "returns": str(r["returns"] or ""),
+            "access_path": str(r["callable_access_path"] or ""),
+        })
+    return out
 
 
-def get_object_member_contracts(canonical_member: str) -> list[dict[str, Any]]:
-    """Return structured contract dictionaries for an exact Object.member symbol."""
-    clean = _normalize_call(canonical_member)
-    if not clean or "." not in clean:
+def get_object_member_contracts(canonical_member: str) -> List[Dict[str, Any]]:
+    norm = _strip_call_parens(canonical_member)
+    if "." not in norm:
         return []
-    rows = [
-        row
-        for row in _all_object_member_rows()
-        if str(row["canonical_member"]).casefold() == clean.casefold()
-    ]
-    contracts: list[dict[str, Any]] = []
-    seen: set[tuple[str, str, str]] = set()
-    for row in rows:
-        key = (str(row["source_url"]), str(row["object_name"]), str(row["name"]))
-        if key in seen:
+    store = AbaqusDocStore()
+    matched = [r for r in store.member_rows() if str(r["canonical_member"]).casefold() == norm.casefold()]
+    out: List[Dict[str, Any]] = []
+    seen: Set[Tuple[str, str, str]] = set()
+    for r in matched:
+        k = (str(r["source_url"]), str(r["object_name"]), str(r["name"]))
+        if k in seen:
             continue
-        seen.add(key)
-        contracts.append(
-            {
-                "canonical_member": str(row["canonical_member"]),
-                "module_name": str(row["module_name"]),
-                "object_name": str(row["object_name"]),
-                "name": str(row["name"]),
-                "member_kind": str(row["member_kind"]),
-                "value_type": str(row["value_type"] or ""),
-                "description": str(row["description"] or ""),
-                "access_paths": _json_list(row["access_paths"]),
-                "source_kind": str(row["source_kind"]),
-            }
-        )
-    return contracts
+        seen.add(k)
+        out.append({
+            "canonical_member": str(r["canonical_member"]),
+            "module_name": str(r["module_name"]),
+            "object_name": str(r["object_name"]),
+            "name": str(r["name"]),
+            "member_kind": str(r["member_kind"]),
+            "value_type": str(r["value_type"] or ""),
+            "description": str(r["description"] or ""),
+            "access_paths": _decode_json_list(r["access_paths"]),
+            "source_kind": str(r["source_kind"]),
+        })
+    return out
 
 
-def find_api_candidates(query: str, limit: int = 5) -> list[dict[str, Any]]:
-    """Merge and rank method, attribute, and repository candidates."""
-    candidates: list[dict[str, Any]] = []
-    for callable_candidate in find_callable_candidates(query, limit=limit * 2):
-        item = dict(callable_candidate)
-        item["symbol_kind"] = "method"
-        item["canonical_symbol"] = item["canonical_call"]
-        candidates.append(item)
-    for member_candidate in find_object_member_candidates(query, limit=limit * 2):
-        item = dict(member_candidate)
-        item["symbol_kind"] = item["member_kind"]
-        item["canonical_symbol"] = item["canonical_member"]
-        candidates.append(item)
-    confidence_rank = {"HIGH": 0, "MEDIUM": 1, "LOW": 2}
-    return sorted(
-        candidates,
-        key=lambda item: (
-            confidence_rank.get(str(item.get("confidence")), 3),
-            -float(item["score"]),
-            str(item["canonical_symbol"]).casefold(),
-        ),
-    )[: _bounded_limit(limit)]
+def find_callable_candidates(query: str, limit: int = 5) -> List[Dict[str, Any]]:
+    return AbaqusDocStore().search_callables(query, limit=limit)
 
 
-def get_object_member_info(canonical_member: str) -> str:
-    """Render an exact Object.member contract as formatted text."""
-    contracts = get_object_member_contracts(canonical_member)
-    if not contracts:
-        callable_contracts = get_callable_contracts(canonical_member)
-        if callable_contracts:
-            canonical_call = callable_contracts[0]["canonical_call"]
-            return (
-                f"'{canonical_member}' is a callable method, not an object member. "
-                "Use scripts/query_api_detail.py "
-                f"--call {canonical_call} for the exact contract."
-            )
-        return (
-            f"Object member '{canonical_member}' not found. Use "
-            'scripts/query_api_detail.py --search-members "object member words".'
-        )
-    contract = contracts[0]
-    parts = [f"# {contract['canonical_member']}"]
-    parts.append(f"Kind: `{contract['member_kind']}`")
-    if contract["value_type"]:
-        parts.append(f"Value type: `{contract['value_type']}`")
-    if contract["description"]:
-        parts.append(f"Description: {_preview(contract['description'], 1600)}")
-    if contract["access_paths"]:
-        parts.append("Access paths:")
-        parts.extend(f"- `{path}`" for path in contract["access_paths"])
-    return "\n".join(parts)
+def find_object_member_candidates(query: str, limit: int = 5) -> List[Dict[str, Any]]:
+    return AbaqusDocStore().search_members(query, limit=limit)
 
 
-def search_abaqus_object_members(query: str, limit: int = 10) -> str:
-    """Search object attributes and repositories and format ranked hits."""
-    candidates = find_object_member_candidates(query, limit=limit)
-    if not candidates:
-        return f"No documented Abaqus object members match '{query}'."
-    parts = [f"Abaqus object members for '{query}' ({len(candidates)} shown):"]
-    for index, candidate in enumerate(candidates, 1):
-        line = (
-            f"[{index}] {candidate['canonical_member']} "
-            f"[{candidate['member_kind']}; {candidate['confidence']}; matched: "
-            f"{', '.join(candidate['matched_terms']) or 'none'}]"
-        )
-        if candidate["value_type"]:
-            line += f" -> {candidate['value_type']}"
-        if candidate["description"]:
-            line += f" — {_preview(candidate['description'], 220)}"
-        parts.append(line)
-    parts.append(
-        "\nNext: call scripts/query_api_detail.py --member Object.member for the exact contract."
-    )
-    return "\n".join(parts)
+def find_api_candidates(query: str, limit: int = 5) -> List[Dict[str, Any]]:
+    combined: List[Dict[str, Any]] = []
+    for c in find_callable_candidates(query, limit=limit * 2):
+        entry = dict(c, symbol_kind="method", canonical_symbol=c["canonical_call"])
+        combined.append(entry)
+    for m in find_object_member_candidates(query, limit=limit * 2):
+        entry = dict(m, symbol_kind=m["member_kind"], canonical_symbol=m["canonical_member"])
+        combined.append(entry)
+    rank_map = {"HIGH": 0, "MEDIUM": 1, "LOW": 2}
+    combined.sort(key=lambda it: (rank_map.get(str(it.get("confidence")), 3), -float(it["score"]), str(it["canonical_symbol"]).casefold()))
+    return combined[: max(1, min(limit, 100))]
 
 
-def get_callable_contracts(canonical_call: str) -> list[dict[str, Any]]:
-    """Return structured overload contracts for an exact canonical Receiver.method."""
-    clean = _normalize_call(canonical_call)
-    if not clean or "." not in clean:
-        return []
-    rows = [
-        row
-        for row in _all_callable_rows()
-        if str(row["canonical_call"]).casefold() == clean.casefold()
-    ]
-    rows.sort(
-        key=lambda row: (
-            int(row["module_priority"]),
-            int(row["variant"]),
-            str(row["module_name"]),
-            str(row["object_name"]),
-        )
-    )
-    contracts: list[dict[str, Any]] = []
-    seen: set[tuple[str, str, int]] = set()
-    for row in rows:
-        key = (row["source_url"], row["object_name"], int(row["variant"]))
-        if key in seen:
-            continue
-        seen.add(key)
-        contracts.append(
-            {
-                "canonical_call": str(row["canonical_call"]),
-                "receiver_name": str(row["receiver_name"]),
-                "module_name": str(row["module_name"]),
-                "object_name": str(row["object_name"]),
-                "syntax": str(row["syntax"]),
-                "purpose": _row_purpose(row),
-                "required_arguments": _json_list(row["required_arguments"]),
-                "optional_arguments": _json_list(row["optional_arguments"]),
-                "returns": str(row["returns"] or ""),
-                "access_path": str(row["callable_access_path"] or ""),
-            }
-        )
-    return contracts
-
-
-def search_abaqus_callables(query: str, limit: int = 10) -> str:
-    """Search Abaqus callables by intent and render canonical Receiver.method hits."""
-    clean = query.strip()
-    if not clean:
-        return "Please provide an operation or API intent."
-    candidates = find_callable_candidates(clean, limit=limit)
-    if not candidates:
-        return f"No canonical Abaqus calls match '{query}'."
-    parts = [f"Canonical Abaqus calls for '{query}' ({len(candidates)} shown):"]
-    for index, candidate in enumerate(candidates, 1):
-        line = (
-            f"[{index}] {candidate['canonical_call']} "
-            f"[{candidate['confidence']}; matched: "
-            f"{', '.join(candidate['matched_terms']) or 'none'}]"
-        )
-        if candidate["purpose"]:
-            line += f" — {candidate['purpose']}"
-        parts.append(line)
-    parts.append(
-        "\nNext: call scripts/query_api_detail.py --call Receiver.method for "
-        "the exact contract. Do not query documentation object names."
-    )
-    return "\n".join(parts)
+def _format_params(raw_json: Optional[str]) -> List[str]:
+    items = _decode_json_list(raw_json)
+    if not items:
+        return ["None."]
+    lines: List[str] = []
+    for item in items:
+        if isinstance(item, dict) and item.get("name"):
+            lines.append(f"- `{item['name']}`: {item.get('description') or item.get('type') or ''}".strip())
+    return lines or ["None."]
 
 
 def get_callable_info(canonical_call: str) -> str:
-    """Render detailed overload contracts for a canonical Receiver.method."""
-    clean = _normalize_call(canonical_call)
-    if not clean or "." not in clean:
-        return "Use a canonical call such as Part.BaseShellRevolve."
-    conn = _get_db()
-    try:
+    norm = _strip_call_parens(canonical_call)
+    if "." not in norm:
+        return "Supply a canonical call in Receiver.method form (e.g. Part.BaseShellRevolve)."
+    store = AbaqusDocStore()
+    with store._connect() as conn:
         rows = conn.execute(
-            _CALLABLE_SELECT
-            + " WHERE lower(c.canonical_call) = lower(?) "
-            + "ORDER BY f.module_priority, f.variant, parent.name, f.object_name",
-            (clean,),
+            """
+            SELECT f.*, m.name AS module_name, c.receiver_name, c.canonical_call, c.callable_access_path
+            FROM (
+                SELECT c2.function_id, c2.receiver_name, c2.canonical_call, c2.access_path AS callable_access_path
+                FROM callables c2 WHERE lower(c2.canonical_call) = lower(?)
+            ) c
+            JOIN functions f ON f.id = c.function_id
+            JOIN modules m ON m.id = f.module_id
+            ORDER BY f.module_priority, f.variant, m.name, f.object_name
+            """,
+            (norm,),
         ).fetchall()
         if not rows:
-            partial = conn.execute(
-                "SELECT DISTINCT canonical_call FROM callables "
-                "WHERE lower(canonical_call) LIKE lower(?) "
-                "ORDER BY canonical_call LIMIT 10",
-                (f"%{clean}%",),
+            hints = conn.execute(
+                "SELECT DISTINCT canonical_call FROM callables WHERE lower(canonical_call) LIKE lower(?) ORDER BY canonical_call LIMIT 10",
+                (f"%{norm}%",),
             ).fetchall()
-            if partial:
-                choices = "\n".join(f"- {row[0]}" for row in partial)
-                return (
-                    f"Canonical call '{canonical_call}' not found. "
-                    f"Choose one exact call:\n{choices}"
-                )
-            return (
-                f"Canonical call '{canonical_call}' not found. Use "
-                'scripts/query_api_detail.py --search-calls "operation words".'
-            )
+            if hints:
+                return f"Canonical call '{canonical_call}' not found. Did you mean:\n" + "\n".join(f"- {h[0]}" for h in hints)
+            return f"Canonical call '{canonical_call}' not found. Try scripts/query_api_detail.py --search-calls."
 
-        # Import-module aliases can point to the same source contract.  Keep
-        # real overloads, but avoid repeating identical documentation rows.
-        unique: list[sqlite3.Row] = []
-        seen: set[tuple[str, str, int]] = set()
-        for row in rows:
-            key = (
-                row["source_url"],
-                row["object_name"],
-                int(row["variant"]),
-            )
-            if key in seen:
-                continue
+    unique: List[sqlite3.Row] = []
+    seen: Set[Tuple[str, str, int]] = set()
+    for r in rows:
+        key = (r["source_url"], r["object_name"], int(r["variant"]))
+        if key not in seen:
             seen.add(key)
-            unique.append(row)
+            unique.append(r)
 
-        parts = [f"# {unique[0]['canonical_call']}"]
-        for index, row in enumerate(unique, 1):
-            if len(unique) > 1:
-                parts.append(f"\n## Variant {index}")
-            parts.extend(
-                (
-                    f"\nReceiver: `{row['receiver_name']}`",
-                    f"Source documentation: `{row['module_name']} > {row['object_name']}`",
-                    _render_method_detail(
-                        row,
-                        [row["callable_access_path"]] if row["callable_access_path"] else [],
-                    ),
-                )
-            )
-        return _preview("\n\n".join(parts), _METHOD_DETAIL_LIMIT)
-    finally:
-        conn.close()
+    out = [f"# {unique[0]['canonical_call']}"]
+    for idx, r in enumerate(unique, 1):
+        if len(unique) > 1:
+            out.append(f"\n## Overload {idx}")
+        out.append(f"\nReceiver: `{r['receiver_name']}` ({r['module_name']} > {r['object_name']})")
+        out.append(f"Signature: `{r['syntax']}`")
+        if r["purpose"]:
+            out.append(f"Summary: {r['purpose'].strip()}")
+        if r["callable_access_path"]:
+            out.append(f"Access Path: `{r['callable_access_path']}`")
+        out.append("\nRequired Parameters:\n" + "\n".join(_format_params(r["required_arguments"])))
+        out.append("\nOptional Parameters:\n" + "\n".join(_format_params(r["optional_arguments"])))
+        out.append(f"\nReturns: {r['returns'] or 'None.'}")
+        if r["exceptions"]:
+            out.append(f"Exceptions: {r['exceptions']}")
+    body = "\n".join(out)
+    return body[:12000]
+
+
+def get_object_member_info(canonical_member: str) -> str:
+    contracts = get_object_member_contracts(canonical_member)
+    if not contracts:
+        if get_callable_contracts(canonical_member):
+            return f"'{canonical_member}' is a callable method; query with --call {canonical_member}."
+        return f"Object member '{canonical_member}' not found. Try scripts/query_api_detail.py --search-members."
+    c = contracts[0]
+    lines = [f"# {c['canonical_member']}", f"Kind: `{c['member_kind']}`"]
+    if c["value_type"]:
+        lines.append(f"Value Type: `{c['value_type']}`")
+    if c["description"]:
+        lines.append(f"Description: {_collapse_ws(c['description'], 1600)}")
+    if c["access_paths"]:
+        lines.append("Access Paths:\n" + "\n".join(f"- `{p}`" for p in c["access_paths"]))
+    return "\n".join(lines)
+
+
+def search_abaqus_callables(query: str, limit: int = 10) -> str:
+    hits = find_callable_candidates(query, limit=limit)
+    if not hits:
+        return f"No canonical Abaqus calls match '{query}'."
+    lines = [f"Abaqus callable matches for '{query}' ({len(hits)}):"]
+    for i, h in enumerate(hits, 1):
+        terms = ", ".join(h["matched_terms"]) or "none"
+        tail = f" — {h['purpose']}" if h["purpose"] else ""
+        lines.append(f"[{i}] {h['canonical_call']} [{h['confidence']}; {terms}]{tail}")
+    lines.append("\nVerify exact contract with: python scripts/query_api_detail.py --call Receiver.method")
+    return "\n".join(lines)
+
+
+def search_abaqus_object_members(query: str, limit: int = 10) -> str:
+    hits = find_object_member_candidates(query, limit=limit)
+    if not hits:
+        return f"No documented Abaqus object members match '{query}'."
+    lines = [f"Abaqus object member matches for '{query}' ({len(hits)}):"]
+    for i, h in enumerate(hits, 1):
+        terms = ", ".join(h["matched_terms"]) or "none"
+        vtype = f" -> {h['value_type']}" if h["value_type"] else ""
+        desc = f" — {_collapse_ws(h['description'], 200)}" if h["description"] else ""
+        lines.append(f"[{i}] {h['canonical_member']} [{h['member_kind']}; {h['confidence']}; {terms}]{vtype}{desc}")
+    lines.append("\nVerify exact contract with: python scripts/query_api_detail.py --member Object.member")
+    return "\n".join(lines)

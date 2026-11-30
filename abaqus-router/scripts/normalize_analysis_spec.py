@@ -1,25 +1,29 @@
-"""Normalize and structurally validate an Abaqus analysis_spec JSON document."""
+# -*- coding: utf-8 -*-
+"""Schema-driven normalization and naming verification for Abaqus analysis_spec JSON."""
 
 from __future__ import annotations
 
 import copy
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Dict, List, Set, Tuple
 
-SCHEMA_PATH = Path(__file__).parents[1] / "references" / "analysis-spec.schema.json"
-LIST_DEFINITIONS = {
-    "materials": "material",
-    "geometry": "geometry",
-    "steps": "step",
-    "boundary_conditions": "boundaryCondition",
-    "connections": "connection",
-    "loads": "load",
-    "mesh": "mesh",
-    "outputs": "output",
-    "acceptance_criteria": "acceptanceCriterion",
-}
-ABAQUS_ID_KINDS = {
+
+SCHEMA_FILE = Path(__file__).resolve().parent.parent / "references" / "analysis-spec.schema.json"
+
+_COLLECTION_TO_DEF: Tuple[Tuple[str, str], ...] = (
+    ("materials", "material"),
+    ("geometry", "geometry"),
+    ("steps", "step"),
+    ("boundary_conditions", "boundaryCondition"),
+    ("connections", "connection"),
+    ("loads", "load"),
+    ("mesh", "mesh"),
+    ("outputs", "output"),
+    ("acceptance_criteria", "acceptanceCriterion"),
+)
+
+_ID_KIND_BY_SECTION: Dict[str, str] = {
     "materials": "object",
     "geometry": "part",
     "steps": "object",
@@ -28,360 +32,234 @@ ABAQUS_ID_KINDS = {
     "loads": "object",
     "outputs": "object",
 }
-_COMMON_FORBIDDEN_NAME_CHARACTERS = {".", '"', "\\"}
-_MODEL_FORBIDDEN_NAME_CHARACTERS = set("$&*~!()[]{}|;'`\u201c\u201d,.?/\\><")
-_JOB_FORBIDDEN_NAME_CHARACTERS = _MODEL_FORBIDDEN_NAME_CHARACTERS | {" ", ":"}
+
+_BASE_BAD_CHARS: Set[str] = {".", '"', "\\"}
+_MODEL_BAD_CHARS: Set[str] = set("$&*~!()[]{}|;'`\u201c\u201d,.?/\\><")
+_JOB_BAD_CHARS: Set[str] = _MODEL_BAD_CHARS | {" ", ":"}
+_TEXT_FIELDS: Tuple[str, ...] = (
+    "id", "kind", "source", "step", "region", "metric", "operator", "previous", "geometry", "name", "role",
+)
 
 
-def _issue(code: str, path: str, message: str) -> dict[str, str]:
-    """Construct a structured issue record with code, JSON path, and message."""
-    return {"code": code, "path": path, "message": message}
+class AnalysisSpecNormalizer:
+    """Validates schema adherence, normalizes aliases/casing, and enforces Abaqus CAE naming rules."""
 
+    def __init__(self, schema: Optional[Dict[str, Any]] = None) -> None:
+        self.schema = schema if schema is not None else json.loads(SCHEMA_FILE.read_text(encoding="utf-8"))
+        self.errors: List[Dict[str, str]] = []
+        self.warnings: List[Dict[str, str]] = []
 
-def _schema() -> dict[str, Any]:
-    """Load the bundled analysis_spec JSON schema."""
-    return json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    def _err(self, code: str, jpath: str, msg: str) -> None:
+        self.errors.append({"code": code, "path": jpath, "message": msg})
 
+    def _warn(self, code: str, jpath: str, msg: str) -> None:
+        self.warnings.append({"code": code, "path": jpath, "message": msg})
 
-def _validate_string(
-    value: Any,
-    path: str,
-    errors: list[dict[str, str]],
-) -> str | Any:
-    """Validate a required string field and return its stripped value."""
-    if not isinstance(value, str) or not value.strip():
-        errors.append(_issue("INVALID_STRING", path, "must be a non-empty string"))
-        return value
-    return value.strip()
+    def _clean_text(self, value: Any, jpath: str) -> Any:
+        if not isinstance(value, str) or not value.strip():
+            self._err("INVALID_STRING", jpath, "expected non-empty string")
+            return value
+        return value.strip()
 
+    def _check_cae_identifier(self, value: Any, jpath: str, kind: str = "object") -> Any:
+        if not isinstance(value, str) or not value.strip():
+            return value
+        trimmed = value.strip()
+        problems: List[str] = []
+        max_len = 80 if kind in {"model", "part", "instance", "set", "surface", "feature", "job"} else 38
+        if value != trimmed:
+            problems.append("leading or trailing whitespace not permitted")
+        if trimmed.startswith("_") or trimmed.endswith("_"):
+            problems.append("cannot start or end with '_'")
+        if trimmed[0].isdigit() and kind not in {"model", "job"}:
+            problems.append("cannot start with a digit")
+        if trimmed.casefold() == "assembly":
+            problems.append("'Assembly' is reserved in Abaqus/CAE")
 
-def _validate_abaqus_name(
-    value: Any,
-    path: str,
-    errors: list[dict[str, str]],
-    *,
-    kind: str = "object",
-) -> str | Any:
-    """Validate user-visible object names against Abaqus/CAE naming limits."""
-    if not isinstance(value, str) or not value.strip():
-        return value
-    name = value.strip()
-    reasons: list[str] = []
-    maximum = (
-        80 if kind in {"model", "part", "instance", "set", "surface", "feature", "job"} else 38
-    )
-    if value != name:
-        reasons.append("must not begin or end with a space")
-    if name.startswith("_") or name.endswith("_"):
-        reasons.append("must not begin or end with an underscore")
-    if name[0].isdigit() and kind not in {"model", "job"}:
-        reasons.append("must not begin with a number")
-    if name.casefold() == "assembly":
-        reasons.append("'Assembly' is reserved by Abaqus/CAE")
-    forbidden = set(_COMMON_FORBIDDEN_NAME_CHARACTERS)
-    if kind == "model":
-        forbidden |= _MODEL_FORBIDDEN_NAME_CHARACTERS
-    elif kind == "job":
-        forbidden |= _JOB_FORBIDDEN_NAME_CHARACTERS
-        if name.startswith("-"):
-            reasons.append("job names must not begin with a dash")
-    present = sorted(character for character in forbidden if character in name)
-    if present:
-        reasons.append(
-            "contains forbidden character(s): " + " ".join(repr(item) for item in present)
-        )
-    if len(name) > maximum:
-        reasons.append(f"exceeds the {maximum}-character limit for {kind} names")
-    if reasons:
-        errors.append(
-            _issue(
-                "INVALID_ABAQUS_NAME",
-                path,
-                "; ".join(reasons),
-            )
-        )
-    return name
+        bad_set = set(_BASE_BAD_CHARS)
+        if kind == "model":
+            bad_set |= _MODEL_BAD_CHARS
+        elif kind == "job":
+            bad_set |= _JOB_BAD_CHARS
+            if trimmed.startswith("-"):
+                problems.append("job name cannot start with '-'")
+        found_bad = sorted(ch for ch in bad_set if ch in trimmed)
+        if found_bad:
+            problems.append("disallowed characters: " + " ".join(repr(c) for c in found_bad))
+        if len(trimmed) > max_len:
+            problems.append(f"exceeds {max_len}-char length ceiling for {kind}")
 
+        if problems:
+            self._err("INVALID_ABAQUS_NAME", jpath, "; ".join(problems))
+        return trimmed
 
-def _validate_object_shape(
-    value: Any,
-    *,
-    path: str,
-    definition: dict[str, Any],
-    errors: list[dict[str, str]],
-) -> Any:
-    """Validate object properties, required keys, and allowed strings per schema."""
-    if not isinstance(value, dict):
-        errors.append(_issue("INVALID_TYPE", path, "must be an object"))
-        return value
+    def _normalize_record(self, obj: Any, jpath: str, def_spec: Dict[str, Any]) -> Any:
+        if not isinstance(obj, dict):
+            self._err("INVALID_TYPE", jpath, "expected JSON object")
+            return obj
 
-    allowed = set(definition.get("properties", {}))
-    for key in sorted(set(value) - allowed):
-        errors.append(
-            _issue("UNKNOWN_FIELD", f"{path}.{key}", "field is not defined by analysis_spec 1.0")
-        )
-    for key in definition.get("required", []):
-        if key not in value:
-            errors.append(_issue("MISSING_FIELD", f"{path}.{key}", "required field is missing"))
+        allowed = set(def_spec.get("properties", {}))
+        for extra in sorted(set(obj) - allowed):
+            self._err("UNKNOWN_FIELD", f"{jpath}.{extra}", "unexpected property for analysis_spec 1.0")
+        for req in def_spec.get("required", []):
+            if req not in obj:
+                self._err("MISSING_FIELD", f"{jpath}.{req}", "required property absent")
 
-    normalized = copy.deepcopy(value)
-    for key in (
-        "id",
-        "kind",
-        "source",
-        "step",
-        "region",
-        "metric",
-        "operator",
-        "previous",
-        "geometry",
-        "name",
-        "role",
-    ):
-        if key in normalized:
-            normalized[key] = _validate_string(normalized[key], f"{path}.{key}", errors)
-    return normalized
+        out = copy.deepcopy(obj)
+        for fld in _TEXT_FIELDS:
+            if fld in out:
+                out[fld] = self._clean_text(out[fld], f"{jpath}.{fld}")
+        return out
 
+    def run(self, raw: Any) -> Dict[str, Any]:
+        if not isinstance(raw, dict):
+            self._err("INVALID_TYPE", "$", "root analysis_spec must be a JSON object")
+            return {"status": "FAIL", "errors": self.errors, "warnings": [], "analysis_spec": raw}
 
-def normalize_analysis_spec(raw: Any) -> dict[str, Any]:
-    """Normalize analysis_spec and return deterministic diagnostics without fabricating inputs."""
-    schema = _schema()
-    errors: list[dict[str, str]] = []
-    warnings: list[dict[str, str]] = []
-    if not isinstance(raw, dict):
+        doc = copy.deepcopy(raw)
+        top_props = self.schema["properties"]
+        for extra in sorted(set(raw) - set(top_props)):
+            self._err("UNKNOWN_FIELD", f"$.{extra}", "unexpected root field for analysis_spec 1.0")
+        for req in self.schema["required"]:
+            if req not in raw:
+                self._err("MISSING_FIELD", f"$.{req}", "missing required root field")
+
+        if "schema_version" in raw and raw["schema_version"] != "1.0":
+            self._err("UNSUPPORTED_SCHEMA_VERSION", "$.schema_version", "expected schema_version '1.0'")
+
+        self._normalize_analysis_type(raw, doc)
+
+        for key, kind in (("model_name", "model"), ("job_name", "job")):
+            if key in raw:
+                doc[key] = self._check_cae_identifier(raw[key], f"$.{key}", kind)
+
+        if "units" in raw:
+            u_def = self.schema["$defs"]["units"]
+            doc["units"] = self._normalize_record(raw["units"], "$.units", u_def)
+            if isinstance(doc["units"], dict):
+                for req in u_def["required"]:
+                    if req in doc["units"]:
+                        doc["units"][req] = self._clean_text(doc["units"][req], f"$.units.{req}")
+
+        for list_key, def_key in _COLLECTION_TO_DEF:
+            if list_key in raw:
+                self._normalize_collection(list_key, def_key, raw[list_key], doc)
+
+        status = "FAIL" if self.errors else ("WARN" if self.warnings else "PASS")
         return {
-            "status": "FAIL",
-            "errors": [_issue("INVALID_TYPE", "$", "analysis_spec must be a JSON object")],
-            "warnings": [],
-            "analysis_spec": raw,
+            "status": status,
+            "errors": self.errors,
+            "warnings": self.warnings,
+            "analysis_spec": doc,
         }
 
-    normalized = copy.deepcopy(raw)
-    allowed_top = set(schema["properties"])
-    for key in sorted(set(raw) - allowed_top):
-        errors.append(
-            _issue("UNKNOWN_FIELD", f"$.{key}", "field is not defined by analysis_spec 1.0")
-        )
-    for key in schema["required"]:
-        if key not in raw:
-            errors.append(_issue("MISSING_FIELD", f"$.{key}", "required field is missing"))
+    def _normalize_analysis_type(self, raw: Dict[str, Any], doc: Dict[str, Any]) -> None:
+        if "analysis_type" not in raw:
+            return
+        val = self._clean_text(raw["analysis_type"], "$.analysis_type")
+        if not isinstance(val, str) or not val:
+            return
+        spec = self.schema["properties"]["analysis_type"]
+        canon = {item.casefold(): item for item in spec["enum"]}
+        alias_map = {k.strip().casefold(): v for k, v in spec.get("x-aliases", {}).items()}
+        low = val.casefold()
+        if low in canon:
+            doc["analysis_type"] = canon[low]
+        elif low in alias_map:
+            doc["analysis_type"] = alias_map[low]
+            self._warn("ANALYSIS_TYPE_ALIAS_NORMALIZED", "$.analysis_type", f"mapped '{val}' -> '{alias_map[low]}'")
+        elif low == "contact":
+            self._err("CONTACT_IS_NOT_A_PROCEDURE", "$.analysis_type", "declare contact in $.connections and select a solver step procedure")
+        else:
+            self._err("UNSUPPORTED_ANALYSIS_TYPE", "$.analysis_type", f"choose one of: {', '.join(spec['enum'])}")
 
-    if "schema_version" in raw and raw["schema_version"] != "1.0":
-        errors.append(
-            _issue(
-                "UNSUPPORTED_SCHEMA_VERSION", "$.schema_version", "expected schema_version '1.0'"
-            )
-        )
+    def _normalize_collection(self, section: str, def_key: str, entries: Any, doc: Dict[str, Any]) -> None:
+        if not isinstance(entries, list):
+            self._err("INVALID_TYPE", f"$.{section}", "expected JSON array")
+            return
+        min_items = self.schema["properties"][section].get("minItems", 0)
+        if len(entries) < min_items:
+            self._err("TOO_FEW_ITEMS", f"$.{section}", f"requires at least {min_items} element(s)")
 
-    if "analysis_type" in raw:
-        analysis_type = _validate_string(raw["analysis_type"], "$.analysis_type", errors)
-        if isinstance(analysis_type, str) and analysis_type:
-            analysis_schema = schema["properties"]["analysis_type"]
-            canonical = {item.casefold(): item for item in analysis_schema["enum"]}
-            aliases = {
-                alias.strip().casefold(): target
-                for alias, target in analysis_schema.get("x-aliases", {}).items()
-            }
-            key = analysis_type.casefold()
-            if key in canonical:
-                normalized["analysis_type"] = canonical[key]
-            elif key in aliases:
-                normalized["analysis_type"] = aliases[key]
-                warnings.append(
-                    _issue(
-                        "ANALYSIS_TYPE_ALIAS_NORMALIZED",
-                        "$.analysis_type",
-                        f"normalized '{analysis_type}' to '{aliases[key]}'",
-                    )
-                )
+        item_def = self.schema["$defs"][def_key]
+        out_list: List[Any] = []
+        seen_ids: Set[str] = set()
+        id_kind = _ID_KIND_BY_SECTION.get(section)
 
-            elif key == "contact":
-                errors.append(
-                    _issue(
-                        "CONTACT_IS_NOT_A_PROCEDURE",
-                        "$.analysis_type",
-                        "choose the solver procedure and declare contact in $.connections",
-                    )
-                )
-            else:
-                supported = ", ".join(analysis_schema["enum"])
-                errors.append(
-                    _issue(
-                        "UNSUPPORTED_ANALYSIS_TYPE",
-                        "$.analysis_type",
-                        f"unsupported value; choose one of: {supported}",
-                    )
-                )
-
-    for field, kind in (("model_name", "model"), ("job_name", "job")):
-        if field in raw:
-            normalized[field] = _validate_abaqus_name(
-                raw[field],
-                f"$.{field}",
-                errors,
-                kind=kind,
-            )
-
-    if "units" in raw:
-        units_schema = schema["$defs"]["units"]
-        normalized["units"] = _validate_object_shape(
-            raw["units"], path="$.units", definition=units_schema, errors=errors
-        )
-        if isinstance(normalized["units"], dict):
-            for key in units_schema["required"]:
-                if key in normalized["units"]:
-                    normalized["units"][key] = _validate_string(
-                        normalized["units"][key], f"$.units.{key}", errors
-                    )
-
-    for list_name, definition_name in LIST_DEFINITIONS.items():
-        if list_name not in raw:
-            continue
-        items = raw[list_name]
-        if not isinstance(items, list):
-            errors.append(_issue("INVALID_TYPE", f"$.{list_name}", "must be an array"))
-            continue
-        minimum = schema["properties"][list_name].get("minItems", 0)
-        if len(items) < minimum:
-            errors.append(
-                _issue(
-                    "TOO_FEW_ITEMS",
-                    f"$.{list_name}",
-                    f"must contain at least {minimum} item(s)",
-                )
-            )
-        definition = schema["$defs"][definition_name]
-        normalized_items = []
-        seen_ids: set[str] = set()
-        for index, item in enumerate(items):
-            path = f"$.{list_name}[{index}]"
-            normalized_item = _validate_object_shape(
-                item, path=path, definition=definition, errors=errors
-            )
-            normalized_items.append(normalized_item)
-            if not isinstance(normalized_item, dict):
+        for idx, item in enumerate(entries):
+            ipath = f"$.{section}[{idx}]"
+            norm_item = self._normalize_record(item, ipath, item_def)
+            out_list.append(norm_item)
+            if not isinstance(norm_item, dict):
                 continue
-            if list_name in ABAQUS_ID_KINDS and "id" in item:
-                normalized_item["id"] = _validate_abaqus_name(
-                    item["id"],
-                    f"{path}.id",
-                    errors,
-                    kind=ABAQUS_ID_KINDS[list_name],
-                )
-            item_id = normalized_item.get("id")
-            if isinstance(item_id, str) and item_id:
-                duplicate_key = item_id.casefold() if list_name in ABAQUS_ID_KINDS else item_id
-                if duplicate_key in seen_ids:
-                    errors.append(
-                        _issue(
-                            "DUPLICATE_ID",
-                            f"{path}.id",
-                            f"duplicate id '{item_id}' within {list_name}",
-                        )
-                    )
-                seen_ids.add(duplicate_key)
-            if list_name == "geometry" and isinstance(normalized_item.get("regions"), list):
-                normalized_item["regions"] = [
-                    _validate_abaqus_name(
-                        region,
-                        f"{path}.regions[{region_index}]",
-                        errors,
-                        kind="set",
-                    )
-                    for region_index, region in enumerate(normalized_item["regions"])
-                ]
-            if list_name == "outputs" and "variables" in normalized_item:
-                variables = normalized_item["variables"]
-                if not isinstance(variables, list) or not variables:
-                    errors.append(
-                        _issue(
-                            "INVALID_VARIABLES", f"{path}.variables", "must be a non-empty array"
-                        )
-                    )
-                elif any(not isinstance(item, str) or not item.strip() for item in variables):
-                    errors.append(
-                        _issue(
-                            "INVALID_VARIABLES",
-                            f"{path}.variables",
-                            "every output variable must be a non-empty string",
-                        )
-                    )
-                else:
-                    normalized_item["variables"] = [item.strip().upper() for item in variables]
-            if list_name == "connections" and "regions" in normalized_item:
-                regions = normalized_item["regions"]
-                if not isinstance(regions, list):
-                    errors.append(_issue("INVALID_TYPE", f"{path}.regions", "must be an array"))
-                else:
-                    region_definition = schema["$defs"]["connectionRegion"]
-                    normalized_item["regions"] = [
-                        _validate_object_shape(
-                            region,
-                            path=f"{path}.regions[{region_index}]",
-                            definition=region_definition,
-                            errors=errors,
-                        )
-                        for region_index, region in enumerate(regions)
-                    ]
-                    for region_index, region in enumerate(normalized_item["regions"]):
-                        if isinstance(region, dict) and "name" in region:
-                            region["name"] = _validate_abaqus_name(
-                                region["name"],
-                                f"{path}.regions[{region_index}].name",
-                                errors,
-                                kind="surface",
-                            )
-            if list_name == "mesh":
-                if "element_library" in normalized_item:
-                    library = _validate_string(
-                        normalized_item["element_library"],
-                        f"{path}.element_library",
-                        errors,
-                    )
-                    if isinstance(library, str) and library:
-                        library = library.upper()
-                        normalized_item["element_library"] = library
-                        libraries = definition["properties"]["element_library"]["enum"]
-                        if library not in libraries:
-                            errors.append(
-                                _issue(
-                                    "INVALID_ELEMENT_LIBRARY",
-                                    f"{path}.element_library",
-                                    "must be one of: " + ", ".join(libraries),
-                                )
-                            )
-                if "element_types" in normalized_item:
-                    element_types = normalized_item["element_types"]
-                    if not isinstance(element_types, list) or any(
-                        not isinstance(item, str) or not item.strip() for item in element_types
-                    ):
-                        errors.append(
-                            _issue(
-                                "INVALID_ELEMENT_TYPES",
-                                f"{path}.element_types",
-                                "must be an array of non-empty strings",
-                            )
-                        )
-                    else:
-                        normalized_item["element_types"] = [
-                            item.strip().upper() for item in element_types
-                        ]
-            if list_name == "acceptance_criteria" and "operator" in normalized_item:
-                operators = definition["properties"]["operator"]["enum"]
-                if normalized_item["operator"] not in operators:
-                    errors.append(
-                        _issue(
-                            "INVALID_OPERATOR",
-                            f"{path}.operator",
-                            "must be one of: " + ", ".join(operators),
-                        )
-                    )
-        normalized[list_name] = normalized_items
 
-    status = "FAIL" if errors else ("WARN" if warnings else "PASS")
-    return {
-        "status": status,
-        "errors": errors,
-        "warnings": warnings,
-        "analysis_spec": normalized,
-    }
+            if id_kind and "id" in item:
+                norm_item["id"] = self._check_cae_identifier(item["id"], f"{ipath}.id", id_kind)
+            item_id = norm_item.get("id")
+            if isinstance(item_id, str) and item_id:
+                dedup = item_id.casefold() if id_kind else item_id
+                if dedup in seen_ids:
+                    self._err("DUPLICATE_ID", f"{ipath}.id", f"duplicate identifier '{item_id}' in {section}")
+                seen_ids.add(dedup)
+
+            if section == "geometry" and isinstance(norm_item.get("regions"), list):
+                norm_item["regions"] = [
+                    self._check_cae_identifier(reg, f"{ipath}.regions[{ri}]", "set")
+                    for ri, reg in enumerate(norm_item["regions"])
+                ]
+            elif section == "outputs" and "variables" in norm_item:
+                self._normalize_output_vars(norm_item, ipath)
+            elif section == "connections" and "regions" in norm_item:
+                self._normalize_conn_regions(norm_item, ipath)
+            elif section == "mesh":
+                self._normalize_mesh_entry(norm_item, ipath, item_def)
+            elif section == "acceptance_criteria" and "operator" in norm_item:
+                ops = item_def["properties"]["operator"]["enum"]
+                if norm_item["operator"] not in ops:
+                    self._err("INVALID_OPERATOR", f"{ipath}.operator", f"must be one of: {', '.join(ops)}")
+
+        doc[section] = out_list
+
+    def _normalize_output_vars(self, item: Dict[str, Any], ipath: str) -> None:
+        vars_list = item["variables"]
+        if not isinstance(vars_list, list) or not vars_list:
+            self._err("INVALID_VARIABLES", f"{ipath}.variables", "must be a non-empty array")
+        elif any(not isinstance(v, str) or not v.strip() for v in vars_list):
+            self._err("INVALID_VARIABLES", f"{ipath}.variables", "entries must be non-empty strings")
+        else:
+            item["variables"] = [v.strip().upper() for v in vars_list]
+
+    def _normalize_conn_regions(self, item: Dict[str, Any], ipath: str) -> None:
+        regs = item["regions"]
+        if not isinstance(regs, list):
+            self._err("INVALID_TYPE", f"{ipath}.regions", "expected array of connection regions")
+            return
+        reg_def = self.schema["$defs"]["connectionRegion"]
+        cleaned: List[Any] = []
+        for ri, reg in enumerate(regs):
+            rpath = f"{ipath}.regions[{ri}]"
+            obj = self._normalize_record(reg, rpath, reg_def)
+            if isinstance(obj, dict) and "name" in obj:
+                obj["name"] = self._check_cae_identifier(obj["name"], f"{rpath}.name", "surface")
+            cleaned.append(obj)
+        item["regions"] = cleaned
+
+    def _normalize_mesh_entry(self, item: Dict[str, Any], ipath: str, mesh_def: Dict[str, Any]) -> None:
+        if "element_library" in item:
+            lib = self._clean_text(item["element_library"], f"{ipath}.element_library")
+            if isinstance(lib, str) and lib:
+                lib_up = lib.upper()
+                item["element_library"] = lib_up
+                allowed = mesh_def["properties"]["element_library"]["enum"]
+                if lib_up not in allowed:
+                    self._err("INVALID_ELEMENT_LIBRARY", f"{ipath}.element_library", f"expected one of: {', '.join(allowed)}")
+        if "element_types" in item:
+            etypes = item["element_types"]
+            if not isinstance(etypes, list) or any(not isinstance(e, str) or not e.strip() for e in etypes):
+                self._err("INVALID_ELEMENT_TYPES", f"{ipath}.element_types", "expected list of non-empty element codes")
+            else:
+                item["element_types"] = [e.strip().upper() for e in etypes]
+
+
+def normalize_analysis_spec(raw: Any) -> Dict[str, Any]:
+    return AnalysisSpecNormalizer().run(raw)
