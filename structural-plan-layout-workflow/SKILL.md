@@ -1,373 +1,173 @@
 ---
 name: structural-plan-layout-workflow
-description: Use when working on AutoCAD structural floor plan layout generation in this project, especially when the task involves the end-to-end workflow across axes, columns, main beams, cantilever beams, edge beams, wall centerlines, secondary beams, drawing, numbering, cleanup, or verification.
+description: End-to-end AutoCAD structural floor plan layout and NSMcp live-YJK / direct-NSModel build workflow across single or multiple floors and multiple project folders. Use whenever the user asks to inspect CAD layers, pick axes/columns, lay out main/cantilever/edge/secondary beams, choose slab secondary-beam patterns (单向次梁, 双梁, 单向多次梁, 十字梁, 井字梁, 自适应), draw wall centerlines or slabs, validate/clear auto layers, batch-generate multi-floor structural plans, or build the live YJK model via NSMcp (or NSModel directly when YJK is absent) (e.g., "布置结构平面", "拾取轴网和柱子", "生成主梁/次梁/封边梁/悬挑梁", "布置单向次梁/双梁/十字梁/井字梁", "批量生成各层平面", "通过NSMcp生成YJK模型", "直接生成NSModel").
 ---
 
 # Structural Plan Layout Workflow
 
-## Overview
+Generate and validate AutoCAD structural floor plans across any project folder, then build the **live YJK model through NSMcp** (when YJK is running) or **build `NSModel` directly through NSMcp** (when YJK is unavailable). Always use the bundled CLI scripts below instead of writing ad-hoc COM or C# scripts from scratch.
 
-This skill is the project-level workflow for generating and validating the structural floor layout in `E:\2026\20260313_02上海院项目`.
+## Quick Command Map
 
-Use it when the task is part of the full plane-layout pipeline rather than a single isolated utility edit. The skill does not replace the existing modules. It tells you what order to use them in, what must be verified at each stage, and what output is considered complete.
+Run commands from the workspace root with a Python 3.10+ interpreter that has `ezdxf` installed (plus `pyautocad` when using live AutoCAD COM; see `requirements.txt` — on Windows with multiple Pythons, prefer e.g. `py -3.12` or the interpreter containing `ezdxf`/`pyautocad`):
 
-## When to Use
+| Phase | Purpose | Command |
+|---|---|---|
+| 0. Inspect | Scan project DWG/IFC/YDB & AutoCAD layers, write starter config | `python .agents/skills/structural-plan-layout-workflow/scripts/inspect_project.py --project-dir "<dir>" --inspect-cad --init-config layout_config.json` |
+| 1. Preflight | Validate config, DWG files, and AutoCAD connection (no edits) | `python .agents/skills/structural-plan-layout-workflow/scripts/run_layout.py --config "<dir>/layout_config.json" --stage preflight` |
+| 2. Plan Layout | Generate full or single-stage CAD layout + loads + save aligned JSON/CSV | `python .agents/skills/structural-plan-layout-workflow/scripts/run_layout.py --config "<dir>/layout_config.json" --stage all --slab-beam-mode auto --export-json outputs/aligned_layout.json --export-beam-loads-csv outputs/beam_loads.csv` |
+| 3. Validate CAD | Check wall alignment, stair/opening clearance, section labels | `python .agents/skills/structural-plan-layout-workflow/scripts/run_layout.py --config "<dir>/layout_config.json" --stage validate` |
+| 4. Build Model | Build **live YJK model** via NSMcp (or **NSModel** directly without YJK) | `python .agents/skills/structural-plan-layout-workflow/scripts/build_nsmodel.py --layout-json "<dir>/outputs/aligned_layout.json" --mode auto` |
 
-Use this skill when the user is asking to:
+## Required Workflow Sequence
 
-- 重新生成整层结构平面
-- 梳理平面布置流程
-- 从轴网、柱、建筑图元逐步生成各类梁
-- 校核主梁、悬挑梁、封边梁、隔墙中线、次梁
-- 清理并重画某一类构件
-- 形成“规则 + 工具 + 调用顺序”的统一工作流
+### Step 0: Inspect the Project (Zero Guessing)
 
-Do not use this skill for isolated edits that only touch one unrelated utility or one non-layout file.
+Run `inspect_project.py` on the target project folder (e.g., `"框架结构"` or `"剪力墙结构"`):
 
-## Core Principle
+```powershell
+python .agents/skills/structural-plan-layout-workflow/scripts/inspect_project.py --project-dir "<project_dir>" --init-config layout_config.json
+```
 
-Always follow the same top-down dependency order:
+Add `--inspect-cad` (and optionally `--dwg "<file.dwg>"`) when AutoCAD COM is reachable, or `--dxf "<file.dxf>"` to inspect an exported DXF offline (including `$0$`/`|` XREF layer stripping and floor-title detection).
 
-1. 轴网与结构边界
-2. 柱与主梁关系
-3. 主梁与主梁校核补梁
-4. 悬挑梁
-5. 封边梁
-6. 隔墙中线
-7. 次梁
-8. 出图、编号、截面标注、验证
+Check two mandatory gates before proceeding:
+1. **Combined vs. split floor DWGs**: If `DWG_FILES` only contains one combined multi-floor architectural sheet (e.g., `A10-2#楼平面图.dwg`), either crop/split each floor (`2F.dwg` / `2F.dxf`) OR configure per-floor `"region_bbox": [xmin, ymin, xmax, ymax]` (or `--region-bbox xmin,ymin,xmax,ymax`) so only one floor is extracted at a time.
+2. **Structural system (Frame vs. Shear-Wall / Frame-Shear-Wall)**: If `system=shear_wall` OR the architectural plan contains **both columns and shear walls** (框剪结构, e.g., `0-S_WALL` holds both rectangular columns and L/T/I shear-wall cores), switch to the dedicated sibling skill `shear-wall-plan-layout-workflow`, which retrieves shear walls & columns together, generates shear-wall axes alongside architectural axes, and uses both as vertical supports for beams. Only continue here for pure column-supported frame structures.
+3. **AutoCAD COM unavailable (`MK_E_UNAVAILABLE`)**: If running inside an isolated CLI desktop where `GetActiveObject("AutoCAD.Application")` cannot reach interactive AutoCAD, export the floor via AutoCAD `WBLOCK`/`DXFOUT` to `.dxf` and run `inspect_project.py --dxf` + `run_layout.py --dxf ... --out-dxf ... --export-json ...` (outputs open directly in AutoCAD with all `*_auto` layers).
 
-If a later component is wrong, check its direct upstream dependency first instead of adding local patches.
+### Step 1: STOP AND CONFIRM Configuration
 
-## Required Workflow
+Review `<project_dir>/layout_config.json` with the user and confirm:
+- **Layer mapping** (`axis`, `column`, `look_lines`, `opening`, `stair`, `wall`, `door_window`, optional `roof_look_lines`)
+- **Floors (low → high)** (`name`, `dwg`, `height` in mm, shared `std_flr`, and `is_roof: true` on the roof)
+- **Open-slab secondary-beam pattern** (`slab_beam_layout.mode`: `auto` | `one_way` 单次梁/单向次梁 | `double` 双次梁/双梁 | `one_way_multi` 单向多次梁 | `cross` 十字梁 | `grid` 井字梁 | `none`)
 
-### Step 1: Extract axes, columns, and base geometry
+See [references/config-and-layers.md](references/config-and-layers.md) for the full JSON schema and layer tables.
 
-Use:
+### Step 2: Preflight Check
 
-- [tools/draw_axes_and_columns.py](/E:/2026/20260313_02上海院项目/tools/draw_axes_and_columns.py)
+```powershell
+python .agents/skills/structural-plan-layout-workflow/scripts/run_layout.py --config "<project_dir>/layout_config.json" --stage preflight
+```
 
-Primary extraction entry:
+**Gate**: Must print `"autocad_running": true` and `STATUS: OK` with empty `"errors"`.
 
-- `extract_layout_geometry(doc)`
+### Step 3: Execute CAD Layout Stages (Algorithm & Output Summary)
 
-Expected outputs include:
+Follow strict top-down dependency order. Full formulas, tolerances, and output schemas retrieved from every engine script are in [references/step-by-step-algorithms.md](references/step-by-step-algorithms.md).
 
-- `axes`
-- `columns`
-- `look_lines`
-- `opening_regions`
-- `stair_regions`
-- wall and door/window raw geometry
+| Stage | Core Algorithm (Retrieved from Engine Scripts) | Output Design (CAD Layers & Payload) |
+|---|---|---|
+| 1. `axes-columns` | Deduplicate axis lines (`AX-###`); convex hull + `2000 mm` outward offset boundary; detect 4-edge rectangles (`tol=2 mm`) from lines/closed polylines; filter inside boundary; propagate missing columns low→high with `EccX`/`EccY` (`tol=50 mm` or bbox overlap). | `project_boundary_auto`, `grid_axis_auto`, `grid_axis_id_auto`, `column_outline_auto`, `column_mark_auto`, `column_id_auto` (`C001`…) |
+| 2. Main + Repair Beams | Host columns onto axes (`dist ≤ 250 mm`); connect adjacent hosted columns (`span ≥ 1000 mm`, `MB-###`); run mutual nearest-column axis-validation repair (`±30°`, no opening/look-line crossing, `MBV-###`); assign span-based section (`250x450`–`300x800`). | `main_beam_line_auto`, `main_beam_id_auto`, `beam_name_auto`, `main_beam_validation_auto`, `main_beam_validation_id_auto`, `beam_validation_name_auto` |
+| 3. Cantilever Beams | At each column, cast rays along collinear reverse of existing main beams (`±5°`) where no beam exists; hit nearest look line inside boundary (`span > 1000 mm`, no opening/beam intersection, `CB-###`); section `250x500`–`300x700`. | `cantilever_beam_line_auto`, `cantilever_beam_id_auto`, `beam_name_auto` |
+| 4. Edge Beams | Split look lines at intersections & cantilever tips; subtract segments parallel within `1000 mm` of main beams; keep cantilever-supported components (pruning dead ends) + long boundary segments (`≥ 5000 mm`); reject interior/stair/opening/crossing (`EB-###`); section `200x350`–`250x550`. | `edge_beam_line_auto`, `edge_beam_id_auto`, `beam_name_auto` |
+| 5. `walls` | Merge collinear wall lines (`offset ≤ 5 mm`); pair opposite faces (`80–300 mm` thickness); iteratively bridge across door/window openings (up to 6 passes, span `≤ 2300 mm`) into continuous wall centerlines (`WALL-###`). | `wall_centerline_auto`, `wall_id_auto` |
+| 6. `secondary-beams` & Slabs | Split primary beams at all intersections & trace planar faces into root slabs; first **surround unframed holes (`opening_regions`) and stairs (`stair_regions`) with perimeter trimmer beams** (`hole_perimeter_beam` / `stair_perimeter_beam`) while strictly forbidding beams inside hole/stair interiors; recursively place wall-aligned beams (forbidden-trimmed → short-span → long-span, thick wall priority, `span ≥ 2000 mm`, clearance `≥ 1000 mm` from parallel primary beams); on remaining open slabs, apply configured **slab beam layout pattern** (table below); rebuild final broken-beam slabs and assign thickness (`120–180 mm` by short span) + `room_is_hole` (`≥ 90%` opening coverage). | `secondary_beam_line_auto`, `secondary_beam_id_auto` (`SB-###`), `beam_name_auto` (`200x350`–`300x650`), `slab_outline_auto`, `slab_id_auto` (`SLAB-###`), `slab_thickness_auto` (`h=…`) |
 
-Current roof-specific extraction rule:
+#### Supported Slab Beam Layout Patterns (`--slab-beam-mode` / `slab_beam_layout.mode`)
 
-- for `7F`, use `建-看线3` to determine the roof plan scope
-- for `7F`, do not treat `建-看线3` as an opening source
-- for `7F`, merge `楼梯间轮廓线` into `opening_regions` so the whole stair void is blocked during roof layout
+| Mode (Alias) | Placement Rule on Open Slabs | Default Direction & Trigger |
+|---|---|---|
+| `one_way` (`单次梁` / `单向次梁`) | 1 beam at midpoint (`1/2`) | Spans `short_span` (divides `long_span > trigger_span_mm`) |
+| `double` (`双次梁` / `双梁`) | 2 parallel beams at `1/3`, `2/3` | Spans `short_span` (divides `long_span > trigger_span_mm`) |
+| `one_way_multi` (`单向多次梁`) | `n = ceil(span / target_slab_span_mm) - 1` equally spaced beams | Spans configured `direction` (`short_span`/`long_span`/`x`/`y`) |
+| `cross` (`十字梁`) | 1 beam along `short_span` + 1 along `long_span` (2×2 sub-slabs) | Both spans `> trigger_span_mm` (legacy default if unconfigured) |
+| `grid` (`井字梁`) | `nx × ny` orthogonal grid beams (default `2×2` → 3×3 sub-slabs) | Either/both spans `> trigger_span_mm`, configurable via `--slab-grid 2x2` |
+| `auto` (`自适应`) | `≤ trigger` → none; elongated (`ratio ≥ 1.5`) or 1-axis oversized → `one_way`/`double`/`multi`; square oversized → `cross` (1×1) or `grid` (`nx×ny`) so sub-slabs `≤ target_slab_span_mm` | Recommended for multi-bay projects |
+| `none` (`无`) | Wall-aligned secondary beams only (no open-slab fallback beams) | Disables open-slab beam placement |
 
-At this step, treat the axis system as the structural reference frame and build the structural boundary from the axis network before generating dependent members.
+Run the narrowest `--stage` requested (`all`, `preflight`, `axes-columns`, `primary-beams`, `walls`, `secondary-beams`, `validate`, `clear-secondary`, `clear-all`). Always pass `--export-json "<project_dir>/outputs/aligned_layout.json"` (and optionally `--export-beam-loads-csv`) on `--stage all` so Step 5 can build the structural model with loads without re-reading AutoCAD.
 
-### Step 2: Build main beams and column-main-beam relationships
+#### Roof Floor Principle (`is_roof: true` / `is_top_floor: true`)
 
-Use:
+On the roof level (`top_floor_beam_inheritance.py` + `floor_layout_pipeline.py`):
+- **Review structural walls below**: Any structural walls in `lower_layout` inside the roof boundary receive roof main beams directly above them (`roof_beam_above_lower_structural_wall`).
+- **No walls above roof level → align above lower wall distribution**: When no walls stand on the roof itself, review `lower_layout`'s wall distribution (`wall_centerlines + replaced_wall_centerlines`) and align roof secondary beams directly above the walls below (`roof_wall_below_reference`, without adding lower-floor partition dead load onto the roof slab).
+- **No reference walls at all**: Fall back cleanly to **`十字梁` (`cross`)**, **`单次梁` (`one_way`)**, **`双次梁` (`double`)**, or **`auto`** (selecting among `单次梁`/`双次梁`/`十字梁`) on open roof bays.
 
-- [main_beam_layout.py](/E:/2026/20260313_02上海院项目/main_beam_layout.py)
+#### Principle of Slab-Area Coverage & Disconnected-Joint Loop Closure (Mandatory)
 
-Primary functions:
+Generated closed slabs MUST cover the majority of the architectural plan surrounded by boundary beams (`slab_closure_review.py`):
+- **Coverage Confirmation**: Compares generated `slab_area_m2` against `reference_enclosed_area_m2` (virtual gap-bridged framing envelope) and checks `closed_frame_length_ratio` (fraction of non-cantilever beam length bounding at least one closed slab). Validation requires **`slab_area_coverage_ratio ≥ 0.85`**, **`closed_frame_length_ratio ≥ 0.80`**, and **`slab_coverage_passed: true`**.
+- **Automatic Disconnected-Joint Repair & Axis-Parallel Hard Rule (`< 5°`)**: Before final slab topology, every beam whose angle to the closest building axis is **`< 5.0°`** is strictly aligned parallel (`0.000°`) to that building axis (`enforce_frame_axis_parallel_alignment`, preserving intentionally diagonal beams `≥ 5.0°`, co-moving perpendicular beam endpoints and recording `beam_ecc`/`ecc_x`/`ecc_y`). Open degree-1 beam endpoints are then closed in direction-preserving priority order (with an escalated `600 mm` recovery pass if needed) without re-introducing `(0.05°, 5.0°)` tilts or entering hole/stair interiors. Validation enforces **`"axis_parallel_violations": 0`**.
 
-- `build_main_beams_from_axes(columns, axes)`
-- `build_axis_validation_repair_beams(columns, axes, existing_beams, look_lines, opening_regions)`
-- `attach_hosting_axes(columns, axes)`
+#### Principles of Adding Gravity Loads (Mandatory — GB 50009 / YJK)
 
-Main beams and validation beams must be established before any cantilever, edge, or secondary-beam logic runs.
+Every floor layout automatically computes and validates gravity loads (`loads` section in `layout_config.json`):
+- **Slab Dead Load (`dead`, kN/m²)**: `γ_c × (thickness_mm / 1000) + finish_kpa + ceiling_kpa + partition_equiv_kpa` (default `γ_c = 25.0 kN/m³`, `finish = 1.5`, `ceiling = 0.4`; `0.0` on hole slabs).
+- **Slab Live Load (`live`, kN/m²)**: Stair slabs (`is_stair == true`) receive `3.5 kPa` (`RoomIsHole = false`); room-text matches pick the highest matching GB 50009 live load (`卧室/客厅/厨房/卫生间: 2.0`, `阳台/走道/门厅: 2.5`, `楼梯间/电梯厅/前室: 3.5`, `设备: 5.0`, `机房: 7.0`, `屋面: 2.0`); exterior cantilevered balconies outside column bbox (`> 500 mm`) fall back to `2.5 kPa`; default habitable floor is `2.0 kPa`.
+- **Partition-Wall vs. Beam 3-Way Deduplication**: Uses strict collinear projection overlap (`|angle| ≤ 12°` AND both beam endpoints within `≤ 300 mm` perpendicular distance of the wall line):
+  1. `covered / L ≥ 0.90` (`allow_beam_replacing_wall: true`): beam replaces the partition wall (`replaced_wall_centerlines`, no duplicate wall+beam) and carries line load `q = partition_unit_kpa × max(0.5, H_story − h_beam)` kN/m.
+  2. `0 < covered / L < 0.90`: covered portion applies line load `q` to the beam; uncovered portion converts to equivalent area dead load `q_eq` on the host slab.
+  3. `covered == 0`: entire partition wall converts to equivalent area dead load `q_eq` on the host slab.
+- **Beam Line-Load Export**: Stored per beam (`partition_load_kn_m`), in floor JSON (`partition_loads[]`, `load_summary`), and exported to CSV via `--export-beam-loads-csv` (`wall_id,beam_id,overlap_mm,q_kN_per_m,total_kN`). This CSV is the audit trail; the loads themselves are authored into the model with one of the two modes below.
 
-Current roof-specific primary-beam rule:
+#### Load Authoring into the Model (Two Modes — see [references/load-authoring.md](references/load-authoring.md))
 
-- if roof columns changed after lower-floor inheritance, rebuild roof `main_beams`, `validation_beams`, `cantilever_beams`, and `edge_beams`
-- do not keep a stale roof beam result generated before the final roof column set was established
+The engine computes loads; the model needs them written in. Two verified modes exist:
 
-### Step 3: Build cantilever beams
+| Mode | Mechanism | Requires | Traceability |
+|---|---|---|---|
+| **1. Direct authoring (default)** | `NSBeam.Load = new List<NSBWLoad> { new DistributedLoad { Q = q } }` for 梁间荷载; `NSSlabCurveLoad` (`Curves` + `LoadSection = new SlabLineLoadDef { Q, B }`) added **after `SplitElements()`** (canonical slot: after `GenerateSlabs()`, before `GenerateFloorElements()`), or post-build `update_yjk_loads` → `AddSlabLineLoads` for 板上线荷载 | layout JSON only | per-beam / per-wall, exact |
+| **2. `ConvertLoadFromOtherModel`** | `nsModel.ConvertLoadFromOtherModel(archiModel, loadParam)` derives 梁/板荷载 from architectural rooms + partition walls | a complete `NSArchiModel`: every room as an `NSSlab` outline, every partition as an `NSWall`, aligned to the structural grid/elevation (or an IFC via `NSIFCParser.ConvertIfcModel`) | derived inside NS, opaque |
 
-Use:
+Rules for mode 1 (mandatory):
+- `q` for a beam = `Σ(partition_loads[].total_kn) / span_m` (full-span equivalent, because `DistributedLoad` is uniform over the whole span).
+- The base class `NSBWLoad` has **no numeric property** (`Load`/`Q`/`Value` all fail to compile); the value lives on the derived class — use `DistributedLoad.Q` for beams and `SlabLineLoadDef.Q` / `.B` for slab curve loads.
+- When a wall's equivalent area load (`partition_equiv_kpa`, already inside that slab's `dead`) is converted to a real line load, subtract it from slab `dead` in the same step — never count a wall twice.
+- Slab line loads added through `update_yjk_loads` are erased by the next model rebuild; re-apply them after every push (in-model `NSSlabCurveLoad` authoring survives rebuilds).
+- Host-slab matching has no geometry from NSMcp: match on the `(dead, live, thickness)` triple; skip (and report) duplicated signatures instead of guessing.
+- `nsModel.BWloads` / `SlabLoadDefs` / `ColumnLoads` / `JointLoads` exist as model-level lists, but per-member authoring goes through `NSBeam.Load` and `NSSlabCurveLoad`.
+- **Pre-YJK Structural Design Harmonization & Self-Check (`engineering_checks`)**: Automatically enforces column-node unification (`≤ 300 mm`), primary-vs-secondary beam depth hierarchy (`h_primary ≥ h_secondary + 50 mm`), cantilever span-to-depth (`L_cb / h ≤ 6.0`), slab span-to-thickness (`l_0 / h ≤ 35`), and roof slab minimums (`h ≥ 120 mm`, `roof_finish_kpa = 2.5 kPa`), exporting `engineering_checks` in validation and JSON reports.
 
-- [cantilever_layout.py](/E:/2026/20260313_02上海院项目/cantilever_layout.py)
+### Step 4: Verify CAD Output
 
-Primary function:
+```powershell
+python .agents/skills/structural-plan-layout-workflow/scripts/run_layout.py --config "<project_dir>/layout_config.json" --stage validate
+```
 
-- `build_cantilever_beams(columns, existing_main_beams, look_lines, boundary_polygon, opening_regions=None, existing_cantilevers=None)`
+**Gate**: `STATUS: OK`, `"passed": true`, non-empty layout (`axes >= 2`, `columns >= 1`, `main_beams >= 1`, `slabs >= 1`, `"validation_errors": []`), `"wall_aligned_failures": 0`, `"stair_intersections": 0`, `"opening_intersections": 0`, `"beams_missing_section": 0`, `"column_node_unification_violations": 0`, **`"axis_parallel_violations": 0`**, `"slab_coverage_passed": true` (`slab_area_coverage_ratio >= 0.85`, `closed_frame_length_ratio >= 0.80`), `"slabs_missing_loads": 0`, `"stair_live_mismatches": 0`, `"loads_passed": true`.
 
-Do not generate edge beams or secondary beams before cantilever beams are stable, because later stages depend on cantilever endpoints and the updated beam network.
+### Step 5: Build Live YJK Model via NSMcp (or Direct `NSModel` Without YJK)
 
-### Step 4: Build edge beams
+Do **not** default to exporting an offline `.ydb` file. Build the structural model through **NSMcp** using `build_nsmodel.py`:
 
-Use:
+```powershell
+python .agents/skills/structural-plan-layout-workflow/scripts/build_nsmodel.py --layout-json "<project_dir>/outputs/aligned_layout.json" --mode auto
+```
 
-- [edge_beam_layout.py](/E:/2026/20260313_02上海院项目/edge_beam_layout.py)
+What `--mode auto` does automatically (following NSMcp 5.0 contract, see [references/nsmcp-model-build.md](references/nsmcp-model-build.md)):
+1. Queries `get_runtime_capabilities` on NSMcp (`http://127.0.0.1:52312/mcp`).
+2. Generates a single nullable-safe, zero-reflection C# `NSModel` builder script (`using NSFramework.NSModel;`, `BasePlane`/`ZeroPlane` → `NSStdFloor` with `referencePlane`/`relatedPlane` → `AddElement(NSColumn/NSBeam/NSSlabDetails { Thickness, Dead, Live, RoomIsHole })` → `ClassifyFloorByTower() == 1` → `NSModel.SplitElements` → `GenerateSlabs()` → `GenerateFloorElements()`). When the payload carries `beams[].line_load_q`, the beam is emitted as `var b = new NSBeam { ... }; b.Load = new List<NSBWLoad> { new DistributedLoad { Q = q } }; nsModel.AddElement(b);` (see [references/load-authoring.md](references/load-authoring.md)).
+3. Runs isolated **`stage="pretest"`** (`confirm: true`, `pretestPolicy: "required"`, never calls `NSYJKBuilder` in pretest) to obtain `PretestToken` (from `PretestToken` or `PretestReport.PretestToken`).
+4. **If live YJK is available (`YjkHost == "available"` and `OpenProjectValid == true`)**: refreshes host project identity (`refresh_host_project_identity` + `get_active_project_context`), verifies `YjkRibbon.Group == "YJK_A1"` (建模), commits with `confirm: true`, `pretestPolicy: "required"`, `expectedHostProjectPath`/`expectedHostProjectGeneration`, and `hostUsings` + `hostCode` (`AbortCurrentCmdYJKBlocking2023` → `ExecuteFunctionInYJK(BuildYJKModelForAllProduct)` → `CommandYJKSave`), and verifies with `read_yjk_model(AllowNativeRefresh=true, expectedOpenProjectRoot=...)`.
+5. **If YJK is NOT available (`YjkHost == "unavailable"`)**: commits the pure `NSModel` script card directly onto the Y-GAMA canvas (no host push) and verifies with `validate_card_output`.
 
-Primary function:
+If the calling agent talks to NSMcp via MCP tool calls instead of local HTTP, generate the ready-to-send MCP payloads offline and pass them to `compile_and_execute_script`:
 
-- `build_edge_beams(look_lines, boundary_polygon, main_beams, cantilever_beams, existing_edge_beams, stair_regions=None, opening_regions=None)`
+```powershell
+python .agents/skills/structural-plan-layout-workflow/scripts/build_nsmodel.py --layout-json "<project_dir>/outputs/aligned_layout.json" --mode emit-only --emit-cs "<project_dir>/outputs/build_nsmodel.cs" --emit-request-json "<project_dir>/outputs/nsmcp_requests.json"
+```
 
-If edge-beam behavior is wrong, validate geometry and overlap logic before changing downstream slab or secondary-beam rules.
+**Gate**: `STATUS: OK`, `commit_phase == "succeeded"`, and verification (`read_yjk_model` or `validate_card_output`) succeeds. *(Only use legacy `scripts/export_ydb.py` when the user explicitly requests an offline `.ydb` file.)*
 
-### Step 5: Extract walls and build wall centerlines
+## References
 
-Use:
+- Exact step-by-step algorithms, thresholds, and output schemas: [references/step-by-step-algorithms.md](references/step-by-step-algorithms.md)
+- NSMcp live-YJK and direct-NSModel build contract & recovery: [references/nsmcp-model-build.md](references/nsmcp-model-build.md)
+- Load authoring into the model (direct `NSBeam.Load` / `NSSlabCurveLoad` vs `ConvertLoadFromOtherModel`): [references/load-authoring.md](references/load-authoring.md)
+- `layout_config.json` schema, slab beam patterns, and layer tables: [references/config-and-layers.md](references/config-and-layers.md)
+- Complete preserved script & module map: [references/tool-map.md](references/tool-map.md)
+- Detailed wall-centerline and secondary-beam geometric rules: [references/wall-centerline-rules.md](references/wall-centerline-rules.md), [references/secondary-beam-rules.md](references/secondary-beam-rules.md)
+- Troubleshooting, COM/DXF failure modes, and hard rules: [references/rules-and-troubleshooting.md](references/rules-and-troubleshooting.md)
 
-- [wall_centerline.py](/E:/2026/20260313_02上海院项目/wall_centerline.py)
+## Required Final Report
 
-Primary functions:
-
-- `extract_wall_geometries(layout_geometry)`
-- `build_wall_centerlines(walls, openings)`
-
-Current project rule:
-
-- wall centerlines are generated before secondary beams
-- secondary-beam generation must reuse the finished wall centerlines and must not reprocess wall outlines again
-
-### Step 6: Build secondary beams
-
-Use:
-
-- [secondary_beam_layout.py](/E:/2026/20260313_02上海院项目/secondary_beam_layout.py)
-
-Primary function:
-
-- `build_secondary_beams(slabs, wall_centerlines, existing_beams, stair_regions=None, opening_regions=None)`
-
-Current stable workflow:
-
-- build slabs from the current beam network
-- for root slabs, only stair boundaries can pre-split the root slab; opening boundaries must not split the root slab
-- before ordinary slab-direction checks, allow the forbidden-trimmed wall-direction fallback for local stair/opening-controlled wall candidates
-- then evaluate ordinary wall-based beams in this order: short-span wall beam first, long-span wall beam only when the slab still contains walls but the short-span pass generated none
-- add one wall-based beam and rebuild topology
-- recurse only into child slabs that truly lie within the current parent slab
-- after a wall-based beam splits the slab, if a child slab has no remaining wall-beam candidate, does not intersect stair/opening forbidden regions, and both spans are greater than `6000mm`, add cross beams in that child slab
-- if a slab still has valid wall candidates, do not add cross beams yet
-
-Respect the current project rules already implemented in the module:
-
-- 次梁轴线必须与隔墙中线重合
-- 两端必须搭接到已有梁
-- 不与楼梯区、洞口区相交
-- 与主梁近平行且小于 `1000mm` 的候选跳过
-- 同一墙可在多个子板中继续生成
-- `SLAB-017` 类场景下，局部禁区裁剪后的墙向候选优先于宽泛兜底候选
-- `SLAB-023` 类场景下，先生成墙下次梁，再对无剩余隔墙且两向大于 `6000mm` 的子楼板补十字梁
-
-Current stable roof-floor secondary-beam rule:
-
-- roof primary beams are generated from the roof floor itself
-- roof secondary beams are handled separately after the final roof primary slabs are known
-- for each final roof slab, directly compare the aligned lower-floor partition walls and secondary beams against that roof slab region
-- if the aligned lower floor has secondary beams in that roof slab region, copy the full lower-floor secondary-beam set for that roof slab
-- if the aligned lower floor has no secondary beams in that roof slab region, use roof cross-beam fallback for that slab only
-- do not place roof secondary beams inside roof opening regions
-- do not place roof secondary beams outside the final roof look-line range
-- when deciding whether a lower-floor secondary beam belongs to a roof slab, accept either full-segment containment or midpoint containment
-
-### Step 6A: Assign beam section sizes before drawing
-
-Before any beam is ready for drawing, numbering, or export, its section must be assigned from span-based rules.
-
-Use these requirements:
-
-- every generated beam must carry a `section` payload before drawing
-- the section must be determined from beam span using the project span-to-section rule for that beam type
-- the section payload should include at least `width`, `depth`, and `label`
-- if a beam has no section, the workflow is not complete yet
-
-For secondary beams specifically:
-
-- after `build_secondary_beams(...)` returns, assign section sizes based on each secondary beam's final span
-- do not skip section assignment just because the geometry is already correct
-- the drawing stage must consume the assigned `section["label"]`
-
-### Step 6B: Draw and mark beam size labels on the drawing
-
-When drawing beams, always write both the beam id and the beam section label to the drawing.
-
-Use:
-
-- [tools/draw_secondary_beams.py](/E:/2026/20260313_02上海院项目/tools/draw_secondary_beams.py)
-- [tools/draw_main_beams.py](/E:/2026/20260313_02上海院项目/tools/draw_main_beams.py)
-
-Drawing requirements:
-
-- beam line goes to the correct beam line layer
-- beam id goes to the correct id layer
-- beam section label goes to `beam_name_auto`
-- if a regenerated beam set has ids but no size labels, treat that as incomplete output and fix the section-assignment step first
-
-### Step 7: Export to YDB
-
-Use:
-
-- [tools/export_plan_to_ydb.py](/E:/2026/20260313_02上海院项目/tools/export_plan_to_ydb.py)
-
-Export requirements:
-
-- prefer exporting with the current generated structural result rather than re-reading arbitrary manual graphics
-- before exporting slabs, explicitly break all beam lines at every valid beam-beam intersection across the full final beam network
-- regenerate slab regions only from that broken beam-segment network; do not infer slabs directly from the unsplit original beam list
-- beam sections written to YDB must come from the span-based `section` already assigned in the layout workflow
-- build slab regions from the final broken beam network before export
-- every exported slab must carry a thickness determined from slab span, using the project's span-to-thickness rule
-- use the slab short span as the primary thickness control value
-- if `建-看线-楼板开洞` forms an opening region whose covered area reaches at least `90%` of a slab region, export that slab region as a room hole by setting `tblSlab.RoomIsHole = 1`
-- when a slab region is exported as a room hole, keep its geometry in `tblSlab` so the opening room is preserved in YDB
-- YDB `tblBeamSeg.Rotation` is not the beam's plan-direction angle
-- this rotation represents rotation around the beam axis
-- unless the user explicitly asks for a nonzero torsional/section rotation, export every beam with `Rotation = 0.0`
-- do not derive YDB beam rotation from `start/end` plan geometry
-
-For detailed current rules, read:
-
-- [2026-03-18-secondary-beam-current-rules.md](/E:/2026/20260313_02上海院项目/docs/plans/2026-03-18-secondary-beam-current-rules.md)
-
-## Numbering Rules
-
-Always keep generated members numbered through the module-provided numbering helpers instead of inventing ad hoc labels.
-
-Use:
-
-- [main_beam_layout.py](/E:/2026/20260313_02上海院项目/main_beam_layout.py) -> `beam_number_label`
-- [cantilever_layout.py](/E:/2026/20260313_02上海院项目/cantilever_layout.py) -> `beam_number_label`
-- [edge_beam_layout.py](/E:/2026/20260313_02上海院项目/edge_beam_layout.py) -> `beam_number_label`
-- [secondary_beam_layout.py](/E:/2026/20260313_02上海院项目/secondary_beam_layout.py) -> `beam_number_label`
-
-For walls and slabs, use the existing debug/inspection numbering workflow instead of inventing a second numbering system:
-
-- [tools/draw_slab_wall_debug.py](/E:/2026/20260313_02上海院项目/tools/draw_slab_wall_debug.py)
-
-## Execution Entrypoints
-
-### Full layout drawing
-
-Use:
-
-- [tools/draw_main_beams.py](/E:/2026/20260313_02上海院项目/tools/draw_main_beams.py)
-
-### Secondary-only redraw
-
-Use:
-
-- [tools/draw_secondary_beams.py](/E:/2026/20260313_02上海院项目/tools/draw_secondary_beams.py)
-
-Use this when the user only wants to clear and redraw secondary beams without touching the rest of the beam system.
-
-### Secondary-only cleanup
-
-Use:
-
-- [tools/clear_secondary_beams.py](/E:/2026/20260313_02上海院项目/tools/clear_secondary_beams.py)
-
-### Secondary verification
-
-Use:
-
-- [tools/validate_secondary_beams.py](/E:/2026/20260313_02上海院项目/tools/validate_secondary_beams.py)
-
-## Verification Order
-
-Before claiming the layout is correct, verify in this order:
-
-1. Run focused tests for the affected module.
-2. Run the relevant draw or inspect tool.
-3. Check counts and source distribution.
-4. Check geometric constraints.
-5. Confirm that ids and section-size labels are both present on the drawing.
-6. Only then report the result.
-
-For secondary beams, the default verification command set is:
-
-1. `python tests\test_secondary_beam_layout.py`
-2. `python tools\draw_secondary_beams.py` or `python tools\clear_secondary_beams.py`
-3. `python tools\validate_secondary_beams.py`
-
-## Tool Directory
-
-Read the tool map before extending or replacing the workflow:
-
-- [references/tool-map.md](/E:/2026/20260313_02上海院项目/.agents/skills/structural-plan-layout-workflow/references/tool-map.md)
-
-## Common Mistakes
-
-- Generating secondary beams before wall centerlines are finalized.
-- Using global candidate priority across all slabs instead of root-slab-local recursion.
-- Reprocessing wall outlines during secondary-beam generation.
-- Letting opening boundaries split root slabs before secondary-beam decisions.
-- Adding cross beams to child slabs that still contain wall candidates.
-- Adding cross beams to child slabs that still intersect stair/opening forbidden regions.
-- Treating geometry generation as complete before assigning span-based beam sections.
-- Drawing beam ids without also drawing beam section labels on `beam_name_auto`.
-- Redrawing all beam types when the user only asked to redraw one type.
-- Reporting a count or a “fixed” result without running the verification tool.
-- Adding new debug scripts when an existing inspect tool already covers the same step.
-
-## Output Expectation
-
-When using this skill, always produce:
-
-- the exact workflow stage being executed
-- the tool or module used
-- whether numbering is preserved/generated
-- whether section-size labels were generated
-- the verification result
-
-If the task is documentation-oriented, update or create a plan/rule document under:
-
-- [docs/plans](/E:/2026/20260313_02上海院项目/docs/plans)
-
-## Layer Confirmation Before Execution
-
-Before running this workflow, always confirm the drawing-layer mapping with the user first.
-
-The current default input layers are:
-
-- axes: `通-轴网-轴线`
-- columns: `建-结构-钢砼`
-- architectural look lines: `建-看线-平剖面`, `建-看线1`
-- slab openings: `建-看线-楼板开洞`
-- stairs: `楼梯间轮廓线`
-- walls: `建-结构-气体`, `建-结构-砌体`
-- doors/windows: `建-饰材-平面门窗`
-
-The current auto-generated output layers are:
-
-- `project_boundary_auto`
-- `grid_axis_auto`
-- `grid_axis_id_auto`
-- `column_outline_auto`, `column_mark_auto`, `column_id_auto`
-- `main_beam_line_auto`, `main_beam_id_auto`
-- `main_beam_validation_auto`, `main_beam_validation_id_auto`, `beam_validation_name_auto`
-- `cantilever_beam_line_auto`, `cantilever_beam_id_auto`
-- `edge_beam_line_auto`, `edge_beam_id_auto`
-- `secondary_beam_line_auto`, `secondary_beam_id_auto`
-- `beam_name_auto`
-- `slab_outline_auto`, `slab_id_auto`
-- `wall_centerline_auto`, `wall_id_auto`
-
-When starting the workflow, ask the user to confirm the input-object layers one object type at a time, or ask them to provide all mappings in one batch.
-
-Minimum required confirmations:
-
-1. axis layer
-2. column layer
-3. look-line layers
-4. opening layer
-5. stair layer
-6. wall layers
-
-Recommended additional confirmation:
-
-1. door/window layer
-
-If the user does not provide overrides, explicitly state that you are using the current default layer mapping.
-
-Use this template document when collecting the mapping:
-
-- [docs/plans/2026-03-23-structural-plan-layer-template.md](/E:/2026/20260313_02上海院项目/docs/plans/2026-03-23-structural-plan-layer-template.md)
+Always report:
+1. Target project folder, floor(s) processed, and confirmed layer mapping + slab beam pattern (`mode` & breakdown by `generation_source`)
+2. Stage(s) executed and member counts (axes, columns + inherited count, main/validation/cantilever/edge/secondary beams, walls, slabs)
+3. CAD validation result (`passed`, failure counts)
+4. Model output mode (`live-yjk` vs direct `nsmodel` vs `emit-only`), card name/GUID, and NSMcp verification result
+5. Load delivery mode (`direct` = `NSBeam.Load` + 板上线荷载, or `convert` = `ConvertLoadFromOtherModel`), how many 梁间荷载 / 板线荷载 were written, and the verification evidence (e.g. `.ymd` `tblLoadSect`/`tblLoadSeg` counts, `inspect_yjk_element_ids(ElementType='slablineload')`)

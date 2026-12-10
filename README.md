@@ -59,7 +59,11 @@ While general-purpose LLMs excel at generic programming, they struggle with civi
 * **`dwg-floor-to-gama-model`**: Converts an open structural floor-plan DWG into a GAMA canvas `NSModel` (columns, beams, slabs) without mutating the YJK project, marks beam segments on the DWG, and audits beam sections against a YJK standard floor.
 * **`beam-section-compare`**: Compares beam plan sections (`b x h`) beam-by-beam across drawing vs. YJK standard floor, drawing revisions, or exported analysis models, outputting `PASS/FAIL/CONFLICT/REVIEW/UNMATCHED` reports and DWG markup.
 * **`yjk-cstrike-scene`**: Converts an open YJK structural model read via local NSMcp into a sealed GoldSrc (`mapversion 220`) Counter-Strike 1.6 BSP map compiled with VHLT v34 and launches it locally.
-* **`structural-plan-layout-workflow`**: Structural framing layout design, column grid synthesis, and preliminary beam/column member dimensioning.
+* **`structural-plan-layout-workflow`**: End-to-end AutoCAD COM & offline DXF structural floor plan layout workflow (axes, columns, main/cantilever/edge/wall-aligned/slab sub-beams, hole/stair perimeter rules, gravity load authoring) and NSMcp live-YJK / direct `NSModel` generation.
+* **`shear-wall-plan-layout-workflow`**: End-to-end AutoCAD COM & offline DXF shear-wall and frame-shear-wall structural plan layout (shear walls, end columns, link/coupling beams, main/cantilever/edge/recursive slab sub-beams, gravity loads) and NSMcp live-YJK / direct `NSModel` build workflow.
+* **`structural-plan-pingfa-recognition`**: End-to-end 16G101-1 structural floor plan (`平法施工图`) recognition and checking workflow in AutoCAD (axes, columns, beam double-lines, in-situ > concentrated rebar/section rules, cantilevers, bent continuous beams, slabs, and YDB/calc-DWG comparison).
+* **`column-rebar-kmeans-grouping`**: Machine-learning column reinforcement grouping and 16G101-1 section-drafting workflow powered by `scikit-learn` K-Means (`by-section` & `joint` modes, auto-K Silhouette + steel-waste optimization, strict governing envelope safety, DXF/Excel/HTML/JSON outputs, and live NSMcp preview card).
+* **`gb50010-pmm-green-pyvista`**: End-to-end GB/T 50010-2010 (2024) 3D P-M-M (`N-Mx-My`) interaction surface calculation, D/C ray-triangle checking, and 3D visualization (DXF/AutoCAD COM/ObjectDBX extraction, NSMcp/SAP2000/ETABS forces, Gmsh OCC + Green's theorem solver, live NSView C# cards, Three.js HTML, and PyVista).
 
 ### 4. Finite Element Mechanics & Standardization
 * **`matrix-stiffness-2d`**: High-performance 2D Direct Stiffness Method (DSM) plane frame finite element solver kernel with precise joint displacement and force computation.
@@ -143,7 +147,11 @@ Visit our official web repository to browse, preview, and download individual sk
 | **`structure-benchmark-verifier`** | Benchmark Verification | Automated regression test suite against classic problems | 100+ benchmark cases, runner scripts |
 | **`autocad-floor-layout-to-yjk`** | AutoCAD + YJK | Floor plan recognition to structural analysis model | Layout parsing rules, mapping schema |
 | **`multi-floor-dwg-to-ydb-model`** | Multi-story Buildings | Multi-floor drawing batch parsing and vertical alignment | Alignment pipeline, merge workflow |
-| **`structural-plan-layout-workflow`** | Structural Scheme Design | Column grid generation and preliminary sizing | Member estimation tables, rules |
+| **`structural-plan-layout-workflow`** | AutoCAD + YJK NSMcp | End-to-end structural floor plan layout (axes/columns/beams/slabs/gravity loads) and live-YJK / direct `NSModel` build | `SKILL.md`, `inspect_project.py`, `run_layout.py`, `build_nsmodel.py`, 8 references, engine modules |
+| **`shear-wall-plan-layout-workflow`** | AutoCAD + YJK NSMcp | End-to-end shear-wall & frame-shear-wall plan layout (walls/link/main/sub-beams/slabs/loads) and NSMcp build | `SKILL.md`, `inspect_project.py`, `run_shear_layout.py`, `build_nsmodel.py`, 4 references, engine modules |
+| **`structural-plan-pingfa-recognition`** | AutoCAD + YJK `.ydb` | 16G101-1 structural floor plan recognition (in-situ > concentrated, cantilevers, bent beams) & YDB/calc-DWG checking | `SKILL.md`, `inspect_draft.py`, `run_pingfa_pipeline.py`, 4 references, engine & test modules |
+| **`column-rebar-kmeans-grouping`** | YJK / Y-GAMA / AutoCAD | `scikit-learn` K-Means column rebar grouping with strict envelope safety, 16G101-1 DXF/Excel/HTML outputs & NSMcp card | `SKILL.md`, `run_column_kmeans.py`, `deploy_nsmcp_cluster_card.py`, 3 references, sample assets |
+| **`gb50010-pmm-green-pyvista`** | GB 50010 / CAD / NSMcp / CSI | 3D P-M-M (`N-Mx-My`) interaction surfaces via Gmsh + Green's theorem, D/C ray check, NSView C# / Three.js / PyVista | `SKILL.md`, `run_pmm_pipeline.py`, `run_batch_cad_nsmcp_pmm.py`, 3 references, building assets |
 | **`docker-electron-delivery`** | Private Deployment | Solver containerization and cross-platform desktop UI | Dockerfile, Electron main templates |
 
 ---

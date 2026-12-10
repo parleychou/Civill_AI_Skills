@@ -59,7 +59,11 @@
 * **`dwg-floor-to-gama-model`**: 从 AutoCAD 结构平面图（DWG）翻模并在 GAMA 画布生成 `NSModel`（柱/梁/板，不改写 YJK 工程），回写梁段编号至图纸并支持与 YJK 标准层梁截面逐根校审。
 * **`beam-section-compare`**: 逐根比对结构平面图与 YJK 标准层、两版施工图或计算模型导出的梁截面尺寸（`b x h`），按柱心对位与覆盖率匹配，输出 `PASS/FAIL/CONFLICT/REVIEW/UNMATCHED` 清单并支持差异回写 DWG。
 * **`yjk-cstrike-scene`**: 通过本地 NSMcp 读取已打开的 YJK 结构模型并恢复楼板区域，生成符合 `mapversion 220` 拓扑规范的 GoldSrc 实体，调用 VHLT v34 编译为可执行 CS 1.6 BSP 地图并启动运行。
-* **`structural-plan-layout-workflow`**: 结构方案规划、柱网拓扑生成与梁柱构件截面初选。
+* **`structural-plan-layout-workflow`**: 端到端 AutoCAD COM 与离线 DXF 框架结构平面布置（轴网、柱、主/悬挑/封边/墙下及板次梁、洞口楼梯封边与重力荷载建模）及 NSMcp 实时 YJK / `NSModel` 生成工作流。
+* **`shear-wall-plan-layout-workflow`**: 端到端 AutoCAD COM 与离线 DXF 剪力墙及框剪结构平面布置（剪力墙、端柱、连梁、主/悬挑/封边/递归板次梁、重力荷载）及 NSMcp 实时 YJK / `NSModel` 建模工作流。
+* **`structural-plan-pingfa-recognition`**: AutoCAD 16G101-1 结构平面平法施工图端到端识别与校审工作流（轴网、柱、双线梁、原位优先、悬挑/折线连续梁、楼板及 YDB/计算书 DWG 校核）。
+* **`column-rebar-kmeans-grouping`**: 基于 `scikit-learn` K-Means 的柱配筋归并与 16G101-1 截面大样出图技能（支持按截面分组与联合聚类、轮廓系数+钢材浪费率自动选 K、严格包络安全校核、DXF/Excel/HTML/JSON 输出与实时 NSMcp 预览卡）。
+* **`gb50010-pmm-green-pyvista`**: GB/T 50010-2010（2024）任意截面 3D P-M-M（`N-Mx-My`）相关曲面计算、三维射线 D/C 验算与多引擎可视化技能（DXF/AutoCAD COM/ObjectDBX 提取、NSMcp/SAP2000/ETABS 内力、Gmsh OCC + 格林公式积分、NSView C# 卡片、Three.js HTML 与 PyVista）。
 
 ### 4. 有限元力学求解与出图
 * **`matrix-stiffness-2d`**: 2D 平面直接刚度法有限元计算内核，节点受力与位移精确求解。
@@ -137,7 +141,11 @@
 | **`structure-benchmark-verifier`** | 结构力学基准 | 经典力学题库基准回归验证 | 经典算例库、回归测试脚本 |
 | **`autocad-floor-layout-to-yjk`** | AutoCAD + YJK | CAD 平面布置转 YJK 结构模型 | 构件识别、模型映射规则 |
 | **`multi-floor-dwg-to-ydb-model`** | AutoCAD + YJK | 多层图纸批量解析对齐合并 | 上下层对齐工作流与规范 |
-| **`structural-plan-layout-workflow`** | 方案前期 | 结构方案规划与柱网构件截面初选 | 构件估算表、规则指引 |
+| **`structural-plan-layout-workflow`** | AutoCAD + YJK NSMcp | 端到端结构平面布置（轴网/柱/主次梁/板/重力荷载）与实时 YJK / `NSModel` 建模 | `SKILL.md`、`inspect_project.py`、`run_layout.py`、`build_nsmodel.py`、8 篇手册与引擎模块 |
+| **`shear-wall-plan-layout-workflow`** | AutoCAD + YJK NSMcp | 端到端剪力墙与框剪结构平面布置（墙/连梁/主次梁/板/荷载）与 NSMcp 建模 | `SKILL.md`、`inspect_project.py`、`run_shear_layout.py`、`build_nsmodel.py`、4 篇手册与引擎模块 |
+| **`structural-plan-pingfa-recognition`** | AutoCAD + YJK `.ydb` | 16G101-1 结构平法施工图识别（原位优先、悬挑/折线梁）与 YDB/计算书校审 | `SKILL.md`、`inspect_draft.py`、`run_pingfa_pipeline.py`、4 篇手册与引擎/测试模块 |
+| **`column-rebar-kmeans-grouping`** | YJK / Y-GAMA / AutoCAD | `scikit-learn` K-Means 柱配筋归并、严格包络安全校核、DXF/Excel/HTML 出图与 NSMcp 交互卡 | `SKILL.md`、`run_column_kmeans.py`、`deploy_nsmcp_cluster_card.py`、3 篇手册与工程示例 |
+| **`gb50010-pmm-green-pyvista`** | GB 50010 / CAD / NSMcp / CSI | Gmsh + 格林公式 3D P-M-M 相关曲面求解、D/C 射线验算与 NSView C# / Three.js / PyVista 渲染 | `SKILL.md`、`run_pmm_pipeline.py`、`run_batch_cad_nsmcp_pmm.py`、3 篇手册与工程示例 |
 | **`docker-electron-delivery`** | 交付部署 | 求解器容器与客户端交付 | Dockerfile 与 Electron 模板 |
 
 ---

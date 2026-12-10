@@ -1,168 +1,37 @@
-# Structural Plan Tool Map
+# Structural Plan Layout Tool Map
 
-## Overview
+All paths are relative to `.agents/skills/structural-plan-layout-workflow/`.
 
-This file maps the current project tools and core modules for the structural plan layout workflow.
+## Primary CLI Entrypoints (Use These First)
 
-The goal is not to duplicate algorithm rules, but to show which tool to call at each workflow stage.
+| Script | Role |
+|---|---|
+| `scripts/inspect_project.py` | Scan project folder (DWG/DXF/IFC/YDB), inspect live AutoCAD layers (`--inspect-cad`) or offline DXF layers (`--dxf`, incl. nested blocks, `$0$`/`|` XREF prefixes & floor titles), and generate starter `layout_config.json`. |
+| `scripts/run_layout.py` | Single-floor and multi-floor AutoCAD / offline DXF (`--dxf`, `--out-dxf`, `--region-bbox`) layout runner (`--stage preflight\|axes-columns\|primary-beams\|walls\|secondary-beams\|all\|validate\|clear-secondary\|clear-all`), supports all slab beam patterns (`--slab-beam-mode`) and `--export-json`. |
+| `scripts/build_nsmodel.py` | **Primary model output builder**: builds live YJK model via NSMcp (`--mode live-yjk`), builds `NSModel` directly without YJK (`--mode nsmodel`), auto-detects (`--mode auto`), or emits standalone C# + MCP JSON payloads (`--mode emit-only`). Authors member loads too: `beams[].line_load_q` -> `NSBeam.Load = { new DistributedLoad { Q } }`, `floors[].slab_line_loads[]` -> `NSSlabCurveLoad.AddSlabLoad(curves, new SlabLineLoadDef { Q, B })` (see `references/load-authoring.md`). |
+| `scripts/export_ydb.py` | *(Optional fallback only when offline `.ydb` is explicitly requested)* Exports single/multi-floor `.ydb` and runs bundled validator. |
 
-## Core Modules
+## Bundled Self-Contained Engine (`scripts/engine/`)
 
-### Geometry extraction and CAD access
+### Core Pure-Python Layout Modules (All 15 Modules Preserved & Upgraded)
+- `project_config.py` — Multi-project JSON config loader, `connect_autocad()` multi-version ProgID fallback, `strip_layer_prefix()` (`$0$`/`|`), layer & slab-beam normalization, floor specs (incl. optional `region_bbox`).
+- `dxf_cad_io.py` — Offline `ezdxf` geometry extractor & `*_auto` DXF writer with recursive `INSERT` block expansion, `$0$`/`|` XREF prefix stripping, floor-title detection, and `region_bbox` cropping.
+- `autocad_open.py` — Connect to running AutoCAD (`25`, `24.3`, `24.2`, `24.1`, `24`, `23.1`, `23`, `22`) and open target DWG.
+- `floor_naming.py` — Normalizes floor prefixes (`1F`, `F1`, `B1F`, `R1F`, `RF`, `18层`, `2F2.dwg`).
+- `cad_axes_columns.py` — Axis normalization, convex-hull boundary (`+2000 mm`), column detection, region detection.
+- `main_beam_layout.py` — Main beams from hosted axes, mutual nearest-column validation repair, span-based sections.
+- `cantilever_layout.py` — Collinear cantilever beam ray-cast (configurable look-line layers) and section assignment.
+- `edge_beam_layout.py` — Look-line edge beams (configurable layers), main-beam overlap subtraction, cantilever pruning, sections.
+- `wall_centerline.py` — Raw wall merge, parallel face pairing (`80–300 mm`), iterative door/window bridging.
+- `slab_topology.py` — Beam intersection splitting, planar face tracing, short/long span direction inference.
+- `secondary_beam_layout.py` — Recursive wall-aligned secondary beams + multi-pattern open-slab beams (`one_way`, `double`, `one_way_multi`, `cross`, `grid`, `auto`, `none`).
+- `floor_alignment.py` — Axis-based `(dx, dy)` translation alignment across floors.
+- `floor_column_propagation.py` — Recursive low-to-high column inheritance and eccentricity (`EccX`/`EccY`).
+- `top_floor_beam_inheritance.py` — Roof column inheritance, lower-floor secondary-beam projection, and configurable slab-pattern fallback.
+- `floor_layout_pipeline.py` — End-to-end single-floor pipeline assembly (`build_floor_layout`).
 
-- [tools/draw_axes_and_columns.py](/E:/2026/20260313_02上海院项目/tools/draw_axes_and_columns.py)
-  - `resolve_target_document`
-  - `extract_layout_geometry`
-  - `ensure_layer`
-  - CAD extraction entry for axes, columns, look lines, openings, stairs, wall raw geometry
-
-### Main beam system
-
-- [main_beam_layout.py](/E:/2026/20260313_02上海院项目/main_beam_layout.py)
-  - `build_main_beams_from_axes`
-  - `build_axis_validation_repair_beams`
-  - `attach_hosting_axes`
-  - `beam_number_label`
-
-### Cantilever beams
-
-- [cantilever_layout.py](/E:/2026/20260313_02上海院项目/cantilever_layout.py)
-  - `build_cantilever_beams`
-  - `beam_number_label`
-
-### Edge beams
-
-- [edge_beam_layout.py](/E:/2026/20260313_02上海院项目/edge_beam_layout.py)
-  - `build_edge_beams`
-  - `beam_number_label`
-
-### Slab topology
-
-- [slab_topology.py](/E:/2026/20260313_02上海院项目/slab_topology.py)
-  - `build_slabs_from_beams`
-  - used by secondary-beam recursion and slab debugging
-
-### Wall centerlines
-
-- [wall_centerline.py](/E:/2026/20260313_02上海院项目/wall_centerline.py)
-  - `extract_wall_geometries`
-  - `build_wall_centerlines`
-
-### Secondary beams
-
-- [secondary_beam_layout.py](/E:/2026/20260313_02上海院项目/secondary_beam_layout.py)
-  - `build_secondary_beams`
-  - `beam_number_label`
-
-## Drawing Tools
-
-### Full integrated drawing
-
-- [tools/draw_main_beams.py](/E:/2026/20260313_02上海院项目/tools/draw_main_beams.py)
-  - integrated drawing entry for:
-    - main beams
-    - validation beams
-    - cantilever beams
-    - edge beams
-    - secondary beams
-
-### Slab and wall debug drawing
-
-- [tools/draw_slab_wall_debug.py](/E:/2026/20260313_02上海院项目/tools/draw_slab_wall_debug.py)
-  - debug entry for:
-    - slab outlines
-    - slab ids
-    - wall centerlines
-    - wall ids
-
-### Secondary-only drawing
-
-- [tools/draw_secondary_beams.py](/E:/2026/20260313_02上海院项目/tools/draw_secondary_beams.py)
-  - only redraws secondary beams and their ids
-
-## Cleanup Tools
-
-### Full auto cleanup
-
-- [tools/clear_auto_beams.py](/E:/2026/20260313_02上海院项目/tools/clear_auto_beams.py)
-  - clears all auto-generated beam layers
-
-### Secondary-only cleanup
-
-- [tools/clear_secondary_beams.py](/E:/2026/20260313_02上海院项目/tools/clear_secondary_beams.py)
-  - clears only secondary-beam lines and ids
-
-## Verification and Inspection Tools
-
-### Secondary verification
-
-- [tools/validate_secondary_beams.py](/E:/2026/20260313_02上海院项目/tools/validate_secondary_beams.py)
-  - reports:
-    - secondary count
-    - generation source distribution
-    - wall alignment failures
-    - stair intersection failures
-    - opening intersection failures
-
-### Secondary global inspection
-
-- [tools/inspect_secondary_beams.py](/E:/2026/20260313_02上海院项目/tools/inspect_secondary_beams.py)
-  - prints slabs, walls, wall centerlines, secondary beams, angle distribution
-
-### Slab-scoped inspection
-
-- [tools/inspect_slab_secondary_hits.py](/E:/2026/20260313_02上海院项目/tools/inspect_slab_secondary_hits.py)
-  - check which secondary beams hit a specific slab
-
-- [tools/inspect_slab_wall_candidates.py](/E:/2026/20260313_02上海院项目/tools/inspect_slab_wall_candidates.py)
-  - inspect wall candidates inside a target slab
-
-- [tools/inspect_root_slab_recursive_chain.py](/E:/2026/20260313_02上海院项目/tools/inspect_root_slab_recursive_chain.py)
-  - inspect recursive generation chain from a root slab
-
-### Targeted recursive / wall debugging
-
-- [tools/inspect_slab6_recursive_chain.py](/E:/2026/20260313_02上海院项目/tools/inspect_slab6_recursive_chain.py)
-- [tools/inspect_slab9_recursive_chain.py](/E:/2026/20260313_02上海院项目/tools/inspect_slab9_recursive_chain.py)
-- [tools/inspect_slab9_wall_sequence.py](/E:/2026/20260313_02上海院项目/tools/inspect_slab9_wall_sequence.py)
-- [tools/inspect_wall137_generated_beams.py](/E:/2026/20260313_02上海院项目/tools/inspect_wall137_generated_beams.py)
-- [tools/inspect_wall34_failure.py](/E:/2026/20260313_02上海院项目/tools/inspect_wall34_failure.py)
-
-Use these when a user points to a specific slab or wall and the normal validation summary is not enough.
-
-## Documentation Sources
-
-### Current wall-centerline rule source
-
-- [2026-03-17-wall-centerline-generation-rules.md](/E:/2026/20260313_02上海院项目/docs/plans/2026-03-17-wall-centerline-generation-rules.md)
-
-### Current secondary-beam rule source
-
-- [2026-03-18-secondary-beam-current-rules.md](/E:/2026/20260313_02上海院项目/docs/plans/2026-03-18-secondary-beam-current-rules.md)
-
-### Historical beam design notes
-
-- [2026-03-16-main-beam-validation-rule.md](/E:/2026/20260313_02上海院项目/docs/plans/2026-03-16-main-beam-validation-rule.md)
-- [2026-03-16-edge-beam-generation-rules.md](/E:/2026/20260313_02上海院项目/docs/plans/2026-03-16-edge-beam-generation-rules.md)
-- [2026-03-16-secondary-beam-generation-rules.md](/E:/2026/20260313_02上海院项目/docs/plans/2026-03-16-secondary-beam-generation-rules.md)
-
-## Recommended Execution Paths
-
-### Path A: Full structural plan regeneration
-
-1. [tools/draw_main_beams.py](/E:/2026/20260313_02上海院项目/tools/draw_main_beams.py)
-2. Targeted inspect tools if a slab or wall is wrong
-3. If the issue is secondary-only, switch to the secondary-only tool path
-
-### Path B: Secondary-only iteration
-
-1. [tools/clear_secondary_beams.py](/E:/2026/20260313_02上海院项目/tools/clear_secondary_beams.py)
-2. [tools/draw_secondary_beams.py](/E:/2026/20260313_02上海院项目/tools/draw_secondary_beams.py)
-3. [tools/validate_secondary_beams.py](/E:/2026/20260313_02上海院项目/tools/validate_secondary_beams.py)
-4. Slab-scoped inspect tools if needed
-
-### Path C: Rule/documentation maintenance
-
-1. Update the relevant plan document in [docs/plans](/E:/2026/20260313_02上海院项目/docs/plans)
-2. Keep the skill in sync if the workflow order changes
-3. Verify the affected tool path still matches the documented order
+### Preserved AutoCAD Draw / Clear / Inspect / Export Scripts (`scripts/engine/tools/`)
+- **Draw & Run**: `draw_axes_and_columns.py`, `draw_primary_main_beams.py`, `draw_primary_with_edge_beams.py`, `draw_main_beams.py`, `draw_secondary_beams.py`, `draw_wall_centerlines.py`, `draw_slab_wall_debug.py`, `redraw_without_edge_beams.py`, `run_plan_layout_workflow.py`, `run_multi_floor_layout.py`
+- **Clear**: `clear_secondary_beams.py`, `clear_auto_beams.py`, `clear_generated_plan_artifacts.py`
+- **Validate & Inspect**: `validate_secondary_beams.py`, `inspect_layer_entity_counts.py`, `inspect_axis_boundary.py`, `inspect_lookline_regions.py`, `inspect_wall_sources.py`, `inspect_wall_centerline_ids.py`, `inspect_secondary_beams.py`, `inspect_slab_secondary_hits.py`, `inspect_slab_wall_candidates.py`, `inspect_root_slab_recursive_chain.py`, `inspect_7f_vs_6f_secondary.py`, `inspect_ydb_schema.py`
+- **Optional Offline YDB Export**: `export_plan_to_ydb.py`, `export_multi_floor_ydb.py`, plus `ydb/yjk_db.py`, `ydb/validate_yjk_db.py`, and `assets/mini.ydb`.

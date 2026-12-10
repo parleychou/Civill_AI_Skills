@@ -1,0 +1,6 @@
+# Core dependencies for offline DXF shear-wall / frame-shear-wall layout and NSModel code emission
+ezdxf>=1.3.0
+
+# Optional: required only for live AutoCAD COM extraction/drawing (not needed for --dxf or --mode emit-only)
+pyautocad>=0.2.0
+comtypes>=1.4.0

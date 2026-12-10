@@ -1,0 +1,12 @@
+{
+  "jsonrpc": "2.0",
+  "id": 2,
+  "result": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"source\": \"y-gama-mcp\", \"model\": \"TowerA_YJK.ydb\", \"member_id\": \"KZ-12\", \"floor\": \"F1\", \"sign_convention\": \"compression_positive\", \"units\": {\"force\": \"kN\", \"moment\": \"kN·m\"}, \"combinations\": [{\"combo_id\": \"YJK-C01_1.3DL+1.5LL\", \"section_pos\": \"Bottom\", \"N_kN\": 6800.0, \"Mx_kNm\": 420.0, \"My_kNm\": 310.0}, {\"combo_id\": \"YJK-C02_EQX+\", \"section_pos\": \"Bottom\", \"N_kN\": 5200.0, \"Mx_kNm\": 850.0, \"My_kNm\": 480.0}, {\"combo_id\": \"YJK-C03_EQX-\", \"section_pos\": \"Bottom\", \"N_kN\": 4900.0, \"Mx_kNm\": -820.0, \"My_kNm\": -420.0}, {\"combo_id\": \"YJK-C04_EQY+\", \"section_pos\": \"Bottom\", \"N_kN\": 6100.0, \"Mx_kNm\": 440.0, \"My_kNm\": 860.0}, {\"combo_id\": \"YJK-C05_EQY-\", \"section_pos\": \"Bottom\", \"N_kN\": 3100.0, \"Mx_kNm\": -420.0, \"My_kNm\": -780.0}, {\"combo_id\": \"YJK-C06_WIND_X\", \"section_pos\": \"Top\", \"N_kN\": 4200.0, \"Mx_kNm\": 720.0, \"My_kNm\": 210.0}, {\"combo_id\": \"YJK-C07_UPLIFT\", \"section_pos\": \"Bottom\", \"N_kN\": -950.0, \"Mx_kNm\": 320.0, \"My_kNm\": 240.0}, {\"combo_id\": \"YJK-C08_RARE_EQX\", \"section_pos\": \"Bottom\", \"N_kN\": 5600.0, \"Mx_kNm\": 1550.0, \"My_kNm\": 1180.0}, {\"combo_id\": \"YJK-C09_RARE_TENS\", \"section_pos\": \"Bottom\", \"N_kN\": -2400.0, \"Mx_kNm\": -680.0, \"My_kNm\": -540.0}, {\"combo_id\": \"YJK-C10_HIGH_AXIAL\", \"section_pos\": \"Bottom\", \"N_kN\": 11800.0, \"Mx_kNm\": 780.0, \"My_kNm\": 490.0}]}"
+      }
+    ]
+  }
+}
